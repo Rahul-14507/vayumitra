@@ -8,6 +8,7 @@ The app currently checks both directions of the onboard Bridge, with no external
 
 - `python/main.py` runs on the UNO Q's Linux processor. It sends an integer ping every two seconds and checks the value returned by the MCU.
 - `sketch/sketch.ino` runs on the STM32. It echoes pings and independently sends a heartbeat with a counter and MCU uptime every three seconds.
+- Each received ping triggers a brief expanding diamond on the built-in LED matrix at brightness level 2 of 7. The animation runs without delaying heartbeat transmission.
 
 In the App Lab Python console, expect repeating messages such as:
 

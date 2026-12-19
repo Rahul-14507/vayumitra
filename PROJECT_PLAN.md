@@ -12,7 +12,7 @@ Use [TASK.md](TASK.md) for the current implementation order, milestone status an
 
 A device that sits in a plot and does four things:
 
-1. **Senses** soil moisture, soil temperature, air conditions and rainfall.
+1. **Senses** soil moisture, soil temperature, air conditions and rain presence.
 2. **Simulates** the plot (soil water balance, heat and water stress) forward over the forecast horizon, with uncertainty.
 3. **Compares actions** (irrigate now vs later, mulch, drain, shift field operations) under limited water, labour and budget.
 4. **Explains** the ranking: assumptions, confidence, trade-offs, and how stale the weather data is.
@@ -67,12 +67,12 @@ It works with no internet. Internet is used only to refresh forecasts and satell
 +-------------------v------------------------------------+
 |  STM32 SIDE (real-time)                                |
 |  - Fixed-rate sensor sampling                          |
-|  - Rain-gauge tip counting (interrupt)                 |
+|  - Raindrop sensor wet/dry detection                   |
 |  - Sanity checks, buffering                            |
 |  - Keeps logging even if Linux is down                 |
 +-------------------^------------------------------------+
                     |
-   Soil moisture, soil temp, BME280, rain gauge, (wind, light)
+   Soil moisture, soil temp, BME280, raindrop sensor, (wind, light)
 
    Farmer's phone (mobile hotspot) <-- HTTP over hotspot --> web app on the board
    The same hotspot also gives the board internet for weather sync
@@ -80,7 +80,7 @@ It works with no internet. Internet is used only to refresh forecasts and satell
 
 ### Why both chips (the argument for the judges)
 
-- **STM32:** hard-timed sampling and interrupt-driven rain counting. No rain tip is missed during Linux reboot, update or load.
+- **STM32:** hard-timed sampling and rain wet/dry detection. Buffered observations continue during Linux reboot, update or load within the implemented retention capacity.
 - **Linux:** database, simulation, ensemble runs, web interface, sync.
 - Demo this live: stop the Linux app, show the STM32 still logging, restart Linux, show data backfilled.
 - Be honest in the pitch: a Raspberry Pi + microcontroller could also do this. Our claim is one board, less wiring, and control/logging that survives the AI side failing.
@@ -101,8 +101,7 @@ It works with no internet. Internet is used only to refresh forecasts and satell
 | Capacitive soil moisture, 2 depths | Ground truth for the water balance | Not the resistive type (corrodes). Needs per-soil calibration. |
 | DS18B20 (waterproof) soil temperature | Root-zone temperature, heat stress | 1-Wire, cheap |
 | BME280 | Air temp, humidity, pressure | Falling pressure gives an offline storm cue |
-| Tipping-bucket rain gauge | Rainfall in mm | Needed to validate forecast and satellite rain. Raindrop sensors only give wet/dry. |
-| Raindrop sensor (optional) | Cheap rain-onset cue | Extra only |
+| Raindrop sensor | Rain presence and onset | Wet/dry indication; rainfall depth comes from weather forecasts or external observations. |
 | Anemometer (optional) | Wind, evapotranspiration | Add if time allows |
 | Light sensor (optional) | Rough proxy for solar radiation | Only a proxy |
 
@@ -137,21 +136,20 @@ Reality check on "real time": nothing is live in the field. Every external value
 Per plot: root-zone soil water (mm), crop stage, soil temperature, accumulated stress, plus config (soil type, root depth, crop, area, irrigation capacity).
 
 ### 6.2 Daily/hourly model
-- **Reference evapotranspiration** (FAO-56 Penman-Monteith where inputs allow, simpler Hargreaves/temperature-based fallback when radiation/wind are missing).
+- **Reference evapotranspiration** uses the shared FAO-56 Hargreaves method for both providers in Stage 5, enabling direct forecast comparison. Penman-Monteith can be evaluated when the necessary inputs are available for both.
 - **Crop ET** = reference ET x crop coefficient (by stage).
 - **Water balance:** soil water(t+1) = soil water(t) + rain + irrigation - crop ET - runoff - drainage.
 - **Water stress coefficient** from available water vs threshold.
 - **Heat stress** from temperature thresholds by stage (for example flowering sensitivity).
-- **Waterlogging risk** from soil water above field capacity for N consecutive hours/days, with drainage assumptions.
+- **Waterlogging risk** screens storage between field capacity and saturation, with an assumed drainage rate. Field calibration and persistence thresholds can be refined during sensor evaluation.
 
 ### 6.3 Uncertainty
-- Build **ensembles** (about 50 runs) by perturbing forecast rainfall and temperature using error statistics (from our own logged forecast-vs-observed data, or literature values to start).
-- Output risk as probabilities and a risk timeline, not single numbers.
+- Initial Stage 5 sensitivity cases perturb rainfall, ET and temperature, with wider ranges as forecast age increases. They return an hourly risk timeline and bounds. Calibrated probabilistic ensembles remain a later evaluation task.
 
 ### 6.4 Sensor correction (the key feature)
 - Each time soil moisture is measured, compare with the model state and **nudge** the state toward the measurement (start with a simple gain-based update; upgrade to an ensemble Kalman-style update if time allows).
 - Log the innovation (measurement minus model) as a quality metric.
-- Satellite/gauge rainfall since last sync is used to re-run the model over the offline gap.
+- External rainfall observations, if available, can support replay over an offline gap. The raindrop sensor indicates rain occurrence; forecasts supply quantitative rainfall in the initial model.
 
 ### 6.5 Action simulator
 Actions to compare, each run through the same model and ensemble:
@@ -243,7 +241,7 @@ Suggested stack: Python (FastAPI or Flask, NumPy, SQLite) on Linux; Arduino/Zeph
 
 1. **Baseline:** weather-threshold alerts and a simple water-balance model without sensor correction.
 2. **Prediction error:** soil moisture predicted vs measured (MAE/RMSE), with and without sensor correction.
-3. **Rain forecast check:** Google forecast and satellite rain vs our rain gauge.
+3. **Rain forecast check:** compare forecast rain occurrence against the raindrop sensor; compare depths with external rainfall observations if available.
 4. **Warning lead time:** how many hours before a stress or waterlogging event the twin flags it, vs baseline.
 5. **Scenario sensitivity:** vary forecast error, water limit, budget; show how rankings change.
 6. **Decision quality:** on replayed historical periods, compare the outcome of following the ranked action vs baseline (in simulated stress-days avoided).
@@ -276,7 +274,7 @@ Cut order if time runs short: optional sensors, EnKF upgrade, satellite rain, mu
 1. Device in a pot or tray of soil with sensors, no internet.
 2. Phone connects to the board and opens the dashboard.
 3. Show the twin state, forecast age, and risk timeline.
-4. Pour water on the soil (or wet the rain gauge): readings update, the model corrects.
+4. Pour water on the soil or wet the raindrop sensor; readings update and soil moisture corrects the model.
 5. Change constraints (less water, less labour): the ranking and explanation change.
 6. Kill the Linux app: STM32 keeps logging. Restart: data backfills.
 7. Show the baseline vs twin comparison chart.
@@ -289,7 +287,7 @@ Cut order if time runs short: optional sensors, EnKF upgrade, satellite rain, mu
 |---|---|---|
 | Phone hotspot quirks (auto-off, client isolation, changing IP) | Phone cannot reach the board | Test on demo phones early; show IP on LED matrix; USB tether as backup |
 | Board fails to rejoin hotspot | No sync or UI | Saved network + retry loop; keep sampling regardless |
-| Cannot get live satellite data reliably | Weaker rain correction | Use the rain gauge as primary; satellite as bonus; log source status |
+| Cannot get live satellite data reliably | Weaker rainfall-depth validation | Use provider forecasts, raindrop detection and soil moisture; log source status. |
 | Forecast API quota/key limits | Sync fails | Cache aggressively; one fetch per sync; backup demo dataset |
 | Sensor calibration drift | Bad corrections | Calibrate per soil, log innovations, flag outliers |
 | Agronomy parameters wrong | Judges question realism | One crop, cited parameters, state assumptions in the UI |
@@ -304,5 +302,5 @@ Cut order if time runs short: optional sensors, EnKF upgrade, satellite rain, mu
 2. Hackathon length and team size and skills (hardware, web, modelling)?
 3. Connectivity: decided for the prototype (board joins farmer hotspot, app hosted on the board). Remaining: how the phone finds the board IP, and which phones to demo on.
 4. Do we need an RTC module, or will time be pushed from the phone?
-5. Is a satellite rainfall feed worth the integration time, or is gauge + Google enough?
+5. Is a satellite rainfall feed worth the integration time alongside weather forecasts and raindrop detection?
 6. Are we allowed to use the UNO Q if the statement implies a generic simulator? (Confirm with organisers if it matters for judging.)

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 const fields = [
   ['name', 'Plot name'], ['area_m2', 'Area (m²)', 'number'],
-  ['soil_type', 'Soil type'], ['crop', 'Crop'],
+  ['soil_type', 'Soil type'], ['crop', 'Crop', ['Tomato']],
   ['crop_stage', 'Crop stage', ['initial', 'development', 'mid-season', 'late-season']],
   ['root_depth_m', 'Root depth (m)', 'number'],
   ['wilting_point_pct', 'Wilting point (% VWC)', 'number'],
@@ -22,10 +22,17 @@ const sensorLabels = {
   air_temperature: 'Air temperature',
   air_humidity: 'Air humidity',
   air_pressure: 'Air pressure',
-  rainfall: 'Rainfall per interval',
+  rainfall: 'Legacy simulated rainfall',
+  rain_detected: 'Raindrop sensor',
 };
 
 const profiles = { normal: 'Normal', dry: 'Dry soil', hot: 'Heat stress', 'heavy-rain': 'Heavy rain' };
+
+function readingText(reading) {
+  if (!reading) return '—';
+  if (reading.sensor_id === 'rain_detected') return reading.value ? 'Wet' : 'Dry';
+  return `${reading.value} ${reading.unit}`;
+}
 
 async function api(path, body, signal, method = 'PUT') {
   const response = await fetch(`/api/${path}`, {
@@ -165,13 +172,13 @@ export default function FieldPanel() {
         <p className="section-note">{profiles[latest.profile]} · {new Date(latest.observed_at).toLocaleString()}</p>
         <dl className="metrics sensor-metrics">
           {latest.readings.map(reading => <div className="metric" key={reading.sensor_id}>
-            <dt>{sensorLabels[reading.sensor_id] || reading.sensor_id}</dt><dd>{reading.value} <small>{reading.unit}</small></dd>
+            <dt>{sensorLabels[reading.sensor_id] || reading.sensor_id}</dt><dd>{readingText(reading)}</dd>
           </div>)}
         </dl>
         <details className="history"><summary>Recent samples ({samples.length})</summary><div className="table-scroll"><table>
-          <thead><tr><th>Observed</th><th>Scenario</th><th>Shallow moisture</th><th>Air temperature</th><th>Rain</th></tr></thead>
+          <thead><tr><th>Observed</th><th>Scenario</th><th>Shallow moisture</th><th>Air temperature</th><th>Rain detection</th></tr></thead>
           <tbody>{samples.map(sample => <tr key={sample.id}><td>{new Date(sample.observed_at).toLocaleString()}</td><td>{profiles[sample.profile]}</td>
-            {['soil_moisture_shallow', 'air_temperature', 'rainfall'].map(sensor => { const reading = sample.readings.find(item => item.sensor_id === sensor); return <td key={sensor}>{reading ? `${reading.value} ${reading.unit}` : '—'}</td>; })}</tr>)}</tbody>
+            {['soil_moisture_shallow', 'air_temperature', 'rain_detected'].map(sensor => <td key={sensor}>{readingText(sample.readings.find(item => item.sensor_id === sensor))}</td>)}</tr>)}</tbody>
         </table></div></details>
       </> : <p>Waiting for the first sample.</p>}
     </section>

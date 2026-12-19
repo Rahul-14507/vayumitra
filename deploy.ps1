@@ -70,7 +70,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 $files = @($sourceFiles | Sort-Object -Unique | Where-Object {
     $_ -notin @('deploy.ps1', '.gitignore') -and
-    $_ -notmatch '^(frontend|python/static)/' -and
+    $_ -notmatch '^(frontend|python/static|tests)/' -and
     $_ -notmatch '(^|/)(data|\.cache|\.venv|__pycache__|node_modules|\.env[^/]*)(/|$)' -and
     (Test-Path -LiteralPath (Join-Path $PSScriptRoot $_) -PathType Leaf)
 })

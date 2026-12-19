@@ -10,14 +10,14 @@ Build an offline-first climate-resilient farm decision twin for Agriculture PS-0
 - The entire React web application, Python backend, SQLite database and simulation engine must operate on the UNO Q. The farmer accesses the dashboard from their phone's browser via the phone's Wi-Fi hotspot.
 - Development takes place in the local Git repository at `E:\Projects\vayumitra`. USB ADB deployment updates the board's app copy.
 - **Physical sensors are currently unavailable. Implement the complete software workflow using simulated readings first. Integrate real sensors in Stage 9.**
-- Keep the MVP focused on one configurable plot and one supported crop with documented agronomic assumptions. Crop and demo region are still to be selected.
+- Keep the MVP focused on one configurable plot and tomato as the supported crop, with documented agronomic assumptions. The demo location is Wadule, Maharashtra.
 - Use Google Maps Platform Weather API and Open-Meteo as independent external forecast providers. Keep the Google key on the Python side. Cache forecasts separately, respecting provider retention limits, and select a primary provider after evaluation.
 - Use a physics-based soil water-balance engine as the foundation. Forecast uncertainty, sensor correction and intervention comparison should build on the same model.
 - The system must remain useful with intermittent internet. Show observation time, forecast age, data source and uncertainty to the farmer.
 
 ## Current state
 
-**Current milestone — Stage 5, digital twin engine (next).** Stage 4 is deployed and both weather providers have been verified live on the UNO Q.
+**Current milestone — Stage 6, scenario simulation (next).** Stage 5 is deployed and independent tomato risk predictions are verified for both weather providers on the UNO Q.
 
 | Item | Status |
 | --- | --- |
@@ -30,7 +30,7 @@ Build an offline-first climate-resilient farm decision twin for Agriculture PS-0
 | Phone access to the board-hosted web app | Verified by the user over local Wi-Fi |
 | SQLite, mock sensors and plot configuration | Deployed and verified on the UNO Q, including restart persistence |
 | Dual weather forecast and offline cache | Deployed; both providers verified live and cached in SQLite |
-| Digital twin engine | Pending |
+| Digital twin engine | Deployed; both forecast providers compared on a common time grid |
 | Physical sensors | Deferred to Stage 9 |
 
 ### Existing repository files
@@ -70,8 +70,8 @@ The existing 8×13 LED matrix firmware displays a small/large double-beating hea
 | 2 | UNO Q deployment | Frontend and backend running entirely on the board and accessible from the phone | Complete (local Wi-Fi verified) |
 | 3 | Database and mock sensors | SQLite storage, simulated sensor readings and plot configuration | Complete (board verified) |
 | 4 | Weather integration | Google Weather API and Open-Meteo, forecast caching, timestamps and offline fallback | Complete (both providers live verified) |
-| 5 | Digital twin engine | Soil water balance, evapotranspiration, heat stress, drought and waterlogging prediction | Next |
-| 6 | Scenario simulation | Compare irrigation, drainage, mulching and other interventions | Pending |
+| 5 | Digital twin engine | Soil water balance, evapotranspiration, heat stress, drought and waterlogging prediction | Complete (board verified) |
+| 6 | Scenario simulation | Compare irrigation, drainage, mulching and other interventions | Next |
 | 7 | Decision ranking | Rank interventions based on water availability, labour, budget and uncertainty | Pending |
 | 8 | Dashboard and PWA | Risk visualizations, recommendations, mobile experience, HTTPS and offline caching | Pending |
 | 9 | Sensor integration | STM32 firmware, Arduino Bridge, calibration and sensor-based state correction | Pending hardware |
@@ -102,7 +102,7 @@ The existing 8×13 LED matrix firmware displays a small/large double-beating hea
 
 - [x] Implement versioned SQLite storage for plots and sensor samples, with persistence across app restarts and a migration path for later twin/forecast/run tables.
 - [x] Define one shared reading format for simulated and future physical observations, with UTC observation timestamp, source, sensor identifier, units and quality metadata.
-- [x] Add a controllable simulator for soil moisture at two depths, soil temperature, air temperature, humidity, pressure and rainfall. Generate reproducible dry, hot and heavy-rain periods.
+- [x] Add a controllable simulator for soil moisture at two depths, soil temperature, air temperature, humidity, pressure and rain detection. Stage 5 replaces the initial mock rain-depth signal with a wet/dry raindrop sensor; existing readings remain historical.
 - [x] Add plot configuration for area, soil parameters, crop/stage, root depth, irrigation capacity and resource constraints. Expose readings and config through the API and React dashboard.
 - **Acceptance:** Simulated readings flow into SQLite and appear in the UI as explicitly labelled mock data. Plot settings and history survive an app restart. Model code can consume the same reading format later with physical sensors.
 
@@ -121,11 +121,13 @@ The existing 8×13 LED matrix firmware displays a small/large double-beating hea
 
 ### Stage 5 — Digital twin engine
 
-- [ ] Build a reproducible soil water state model in physical units (mm water in the root zone), with field capacity, wilting point and crop stage parameters.
-- [ ] Calculate reference and crop evapotranspiration, rain, irrigation, runoff and drainage. Use FAO-56-style documented parameters and an appropriate fallback when weather variables are missing.
-- [ ] Derive heat stress, water-deficit/drought risk and waterlogging risk over the forecast horizon, with meaningful crop-stage thresholds.
-- [ ] Introduce forecast ensembles and age-dependent uncertainty. Store model runs, input assumptions and risk timelines.
+- [x] Build a reproducible soil water state model in physical units (mm water in the root zone), with field capacity, wilting point and tomato crop-stage parameters.
+- [x] Calculate reference and crop evapotranspiration, forecast rain, baseline irrigation, runoff and drainage. Use the same FAO-56 Hargreaves method for both weather providers and documented tomato coefficients.
+- [x] Derive heat stress, water-deficit/drought risk and waterlogging risk over the common forecast horizon with independent results for each provider.
+- [x] Introduce dry/hot and wet/cool sensitivity runs, widening assumptions with forecast age. Store the latest run per provider/location, input assumptions and risk timelines; Google-derived outputs expire with their source forecast. Field-calibrated probabilistic ensembles remain future evaluation work.
 - **Acceptance:** Hand-calculated cases match the implementation within documented tolerance, including drought, irrigation, heavy rain and waterlogging. The model exposes baseline risk and uncertainty from mock/cached inputs.
+
+**Verification:** Five automated hand-case, mass-balance, ET units, rain alignment and dual-provider comparison tests passed. Local API testing verified v2-to-v3 migration, model persistence, Google expiry and single-provider fallback. Deployment verified 18 files. On Wadule's live weather the UNO Q returned two comparable 69-hour runs with low baseline drought, heat and waterlogging risks, approximately 9.14 mm and 9.12 mm potential crop ET respectively, and zero forecast rain. The browser rendered both timelines, risk levels and sensitivity ranges. SQLite schema 3 contained both model results and retained 1,098 sensor samples. The raindrop mock returned a binary wet/dry observation. The model uses mock soil data and indicative tomato parameters pending physical calibration.
 
 ### Stage 6 — Scenario simulation
 
@@ -151,8 +153,8 @@ The existing 8×13 LED matrix firmware displays a small/large double-beating hea
 
 ### Stage 9 — Physical sensor integration
 
-- [ ] Confirm sensor hardware, pin assignments, voltage levels and communication protocols before wiring. Expected sensors are capacitive soil moisture probes at two depths, waterproof DS18B20 soil temperature, BME280 and a tipping-bucket rain gauge.
-- [ ] Implement STM32 fixed-rate sampling, rain-tip interrupts, plausibility checks, reading sequence IDs and buffering across Linux/Bridge interruptions.
+- [ ] Confirm sensor hardware, pin assignments, voltage levels and communication protocols before wiring. Expected sensors are capacitive soil moisture probes at two depths, waterproof DS18B20 soil temperature, BME280 and a raindrop sensor. The user excluded the tipping-bucket rain gauge due to cost. Forecasts supply rainfall depth.
+- [ ] Implement STM32 fixed-rate sampling, raindrop wet/dry detection, plausibility checks, reading sequence IDs and buffering across Linux/Bridge interruptions.
 - [ ] Integrate Bridge transfer and replay/acknowledgement into the existing backend reading format. Preserve MCU sampling timestamps and identify physical, simulated and historical data correctly.
 - [ ] Calibrate sensors for the actual soil; record calibration parameters and quality flags. Compare observations with model state and implement an initial gain-based soil-water correction, logging residuals.
 - **Acceptance:** Physical readings are calibrated, arrive through Bridge, persist in SQLite and correct the twin state. A temporary Linux interruption does not lose buffered readings within the implemented retention capacity. Mock mode remains available for development and evaluation.
@@ -160,7 +162,7 @@ The existing 8×13 LED matrix firmware displays a small/large double-beating hea
 ### Stage 10 — Evaluation and testing
 
 - [ ] Compare against simple weather-threshold alerts and an uncorrected water-balance baseline using replayed historical or field data.
-- [ ] Measure soil moisture MAE/RMSE, warning lead time, rainfall forecast error, decision quality and uncertainty/constraint sensitivity.
+- [ ] Measure soil moisture MAE/RMSE, warning lead time, rain-occurrence forecast accuracy (rainfall depth requires external observations), decision quality and uncertainty/constraint sensitivity.
 - [ ] Test hotspot reconnection, app/board restart, offline weather fallback, persistent data, sensor outages and end-to-end integration on the UNO Q.
 - [ ] Prepare a reproducible demo showing heat, dry and heavy-rain predictions, constraint changes, offline functionality and sensor corrections. Document limitations and evaluation evidence.
 - **Acceptance:** The hardware demo is repeatable, the evaluation metrics and baseline comparisons are documented, and the full farm decision workflow is accessible from a phone.

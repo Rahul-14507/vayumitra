@@ -15,7 +15,7 @@ def simulate_readings(plot: PlotConfig, settings: SimulatorConfig, step: int) ->
     temperature = 25 + 5 * cycle
     humidity = 65 - 12 * cycle
     pressure = 1012
-    rain = 0.0
+    rain_detected = 0
 
     if settings.profile == "dry":
         moisture = plot.wilting_point_pct + 3 - min(step * 0.15, 5)
@@ -29,8 +29,7 @@ def simulate_readings(plot: PlotConfig, settings: SimulatorConfig, step: int) ->
         temperature -= 4
         humidity = 88 + 8 * cycle
         pressure = 1002
-        # An interval accumulation, not a rainfall rate.
-        rain = 0.1 + 0.3 * cycle
+        rain_detected = 1
 
     def reading(sensor_id, value, unit, lower, upper):
         return SensorReading(sensor_id=sensor_id, value=round(max(lower, min(upper, value)), 2), unit=unit, quality="simulated")
@@ -44,5 +43,5 @@ def simulate_readings(plot: PlotConfig, settings: SimulatorConfig, step: int) ->
         reading("air_temperature", temperature + rng.uniform(-0.5, 0.5), "°C", -20, 60),
         reading("air_humidity", humidity + rng.uniform(-2, 2), "% RH", 0, 100),
         reading("air_pressure", pressure + rng.uniform(-1, 1), "hPa", 850, 1100),
-        reading("rainfall", rain, "mm", 0, 100),
+        reading("rain_detected", rain_detected, "boolean", 0, 1),
     ]

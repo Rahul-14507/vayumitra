@@ -37,6 +37,7 @@ To test the production layout on the PC, run `npm.cmd --prefix frontend run buil
 | `GET /api/weather` | Selected coordinates, independent provider caches, freshness and forecast hours |
 | `PUT /api/weather/location` | Set the plot's Indian latitude and longitude and retrieve forecasts |
 | `POST /api/weather/refresh` | Request a refresh of both providers (one-minute minimum per provider) |
+| `GET /api/twin` | Tomato root-zone water balance, risk timeline and sensitivity cases for each provider |
 | `GET /docs` | Interactive API documentation |
 
 ## Plot configuration and simulated readings
@@ -45,7 +46,7 @@ Stage 3 stores data in SQLite at `data/vayumitra.sqlite3` relative to the applic
 
 Use the dashboard to edit the plot, soil water parameters, crop and growth stage, irrigation capacity and water, labour and budget constraints. The default tomato/loam configuration is illustrative and can be edited. Plot coordinates are optional until the weather integration is configured. Soil moisture thresholds must be ordered from wilting point through field capacity to saturation.
 
-The simulator generates seven observations per sample every ten seconds. Choose normal, dry, hot or heavy-rain conditions, set the random seed, or pause generation. The seed and sequence produce reproducible readings for the same plot and scenario. Each sample records a UTC timestamp, plot ID, source, scenario, sequence and interval; each observation contains sensor ID, value, unit and quality. Rainfall is an accumulation in millimetres for the simulated sampling interval. All observations are labelled as mock data. Existing history is preserved when the scenario or plot settings change.
+The simulator generates seven observations per sample every ten seconds. Choose normal, dry, hot or heavy-rain conditions, set the random seed, or pause generation. The seed and sequence produce reproducible readings for the same plot and scenario. Each sample records a UTC timestamp, plot ID, source, scenario, sequence and interval; each observation contains sensor ID, value, unit and quality. The Stage 5 raindrop sensor signal is wet/dry (`rain_detected`, 0 or 1). Quantitative rain amounts come from weather forecasts; earlier mock rainfall-depth observations remain in the database as legacy data. All observations are labelled as mock data.
 
 ## Weather providers and offline forecast cache
 
@@ -74,6 +75,16 @@ Then press Refresh forecasts in the dashboard. Open-Meteo's public non-commercia
 SQLite schema version 2 adds a `weather_cache` table and preserves existing samples and plot settings. Each provider and coordinate pair has its own latest successful forecast. The backend checks every minute, refreshes after 30 minutes, and waits five minutes between automatic retry attempts. A failed request retains the previous valid cache. Fetch time and forecast valid hours are UTC; neither provider supplies an exact model issuance timestamp through these endpoints, so `issued_at` is null.
 
 Google hourly values are purged after one hour in accordance with the [Google Maps Platform Weather API terms](https://cloud.google.com/maps-platform/terms/maps-service-terms#22-weather-api). Open-Meteo's last successful forecast remains available offline and is labelled cached when stale, or expired when all forecast hours have passed. The UI shows when data is unavailable for a new location. Both sources are attributed, and either provider can fail independently.
+
+## Digital twin: tomato
+
+The Stage 5 engine supports tomato. FAO estimates 400–800 mm of seasonal crop water demand, with a representative depletion fraction of 0.40 and crop coefficients 0.60 (initial), 1.15 (mid-season) and 0.70–0.90 (end of season). The stage-only configuration uses midpoint coefficients 0.875 for development and 0.975 for late season (midway to an end coefficient of 0.80); the actual root depth is the configurable plot value. These are indicative assumptions, not field-calibrated cultivar values. [FAO crop needs](https://www.fao.org/4/s2022e/s2022e02.htm), [FAO-56 crop coefficients](https://www.fao.org/4/x0490e/x0490e0b.htm), [FAO-56 soil stress](https://www.fao.org/4/x0490e/x0490e0e.htm).
+
+Both provider runs start from the same average of the two most recent soil moisture readings. Their forecasts use a common overlapping hourly IST grid; the model starts at the next hour and assumes the observed state holds until then. Temperature is interpolated at interval midpoints and reported preceding-hour precipitation is distributed according to time overlap. A shared Hargreaves reference ET calculation uses the nearest 24-hour temperature window and FAO extraterrestrial radiation, with daytime allocation. Crop demand is `ET₀ × Kc`, and water balance includes rain, zero planned irrigation in the baseline, stress-limited actual ET, runoff above saturation and assumed hourly drainage of 8% of water above field capacity. One mm over one square metre equals one litre. [FAO-56 reference ET](https://www.fao.org/4/X0490e/x0490e07.htm).
+
+Risk screening uses the FAO depletion fraction, heat thresholds of 32°C and 35°C (particularly relevant to flowering), and heuristic moderate/high waterlogging thresholds at 50%/80% of storage between field capacity and saturation. Dry/hot and wet/cool sensitivity cases vary rain by 50%, ET by 20%, and temperature by 2°C, with a wider range for older forecasts. These are sensitivity bounds; calibrated event probabilities require field evaluation. [Tomato heat stress](https://www.ontario.ca/page/extreme-temperature-effects-tomato-and-pepper-crops).
+
+SQLite schema version 3 stores the latest generated model result per provider/location, including timestamps, input assumptions, risk summaries and hourly timelines. Google-derived runs expire with their hourly forecast. Run the hand-case checks with `py -m unittest discover -s tests -v`.
 
 ## Phase 0 — Bridge communication
 

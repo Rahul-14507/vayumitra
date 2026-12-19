@@ -13,6 +13,7 @@ from models import PlotConfig, SimulatorConfig, WeatherLocation
 from simulator import SAMPLE_INTERVAL_SECONDS
 from storage import Storage
 from weather import WeatherService, indian_region
+from twin import build_twin
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -103,6 +104,15 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
     def refresh_forecast():
         weather.refresh(force=True)
         return weather.snapshot()
+
+    @app.get("/api/twin")
+    def twin_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        plot = storage.get_plot()
+        samples = storage.get_samples(1)
+        result = build_twin(plot, samples[0] if samples else None, weather.snapshot())
+        storage.save_twin_runs(result)
+        return result
 
     @app.get("/api/simulator")
     def simulator(response: Response):

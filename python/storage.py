@@ -2,15 +2,16 @@ import os
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from models import PlotConfig, SensorReading, SimulatorConfig
 from simulator import SAMPLE_INTERVAL_SECONDS, simulate_readings
+from weather import parse_time
 
 
 PLOT_ID = 1
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class Storage:
@@ -63,6 +64,13 @@ class Storage:
                     PRIMARY KEY (provider, latitude, longitude)
                 )""")
                 db.execute("PRAGMA user_version = 2")
+            if version < 3:
+                db.execute("""CREATE TABLE twin_runs (
+                    provider TEXT NOT NULL, latitude REAL NOT NULL, longitude REAL NOT NULL,
+                    generated_at TEXT NOT NULL, forecast_fetched_at TEXT NOT NULL, expires_at TEXT,
+                    result TEXT NOT NULL, PRIMARY KEY (provider, latitude, longitude)
+                )""")
+                db.execute("PRAGMA user_version = 3")
             db.execute("INSERT OR IGNORE INTO plots VALUES (?, ?)", (PLOT_ID, PlotConfig().model_dump_json()))
             db.execute("INSERT OR IGNORE INTO simulator VALUES (?, ?, 0)", (PLOT_ID, SimulatorConfig().model_dump_json()))
 
@@ -156,3 +164,25 @@ class Storage:
         with self.connection() as db:
             db.execute("""UPDATE weather_cache SET forecast = NULL, fetched_at = NULL
                 WHERE provider = 'google' AND fetched_at <= ?""", (cutoff,))
+            db.execute("DELETE FROM twin_runs WHERE provider = 'google' AND forecast_fetched_at <= ?", (cutoff,))
+
+    def save_twin_runs(self, result):
+        location = result.get("location")
+        if not location:
+            return
+        with self.connection() as db:
+            for provider in result["providers"]:
+                if provider["status"] != "ready":
+                    continue
+                fetched_at = provider["fetched_at"]
+                expiry = (parse_time(fetched_at) + timedelta(hours=1)).isoformat() if provider["provider"] == "google" else None
+                if expiry and parse_time(expiry) <= datetime.now(timezone.utc):
+                    continue
+                payload = {**{key: value for key, value in result.items() if key != "providers"}, "provider_result": provider}
+                db.execute("""INSERT INTO twin_runs VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(provider, latitude, longitude) DO UPDATE SET
+                    generated_at = excluded.generated_at, forecast_fetched_at = excluded.forecast_fetched_at,
+                    expires_at = excluded.expires_at, result = excluded.result
+                    WHERE excluded.generated_at >= twin_runs.generated_at""",
+                    (provider["provider"], location["latitude"], location["longitude"], result["generated_at"],
+                     fetched_at, expiry, json.dumps(payload, allow_nan=False)))

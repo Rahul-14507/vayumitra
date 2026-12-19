@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import FieldPanel from './FieldPanel.jsx';
 import WeatherPanel from './WeatherPanel.jsx';
+import TwinPanel from './TwinPanel.jsx';
 
 const bridgeLabels = {
   connected: 'Connected',
@@ -129,6 +130,7 @@ export default function App() {
         </section>
 
         <WeatherPanel />
+        <TwinPanel />
         <FieldPanel />
       </main>
     </div>

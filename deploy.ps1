@@ -106,6 +106,20 @@ foreach ($file in $files) {
     }
 }
 
+$localEnv = Join-Path $PSScriptRoot '.env'
+if (Test-Path -LiteralPath $localEnv) {
+    $keyLine = @(Get-Content -LiteralPath $localEnv | Where-Object {
+        $_ -match '^\s*GOOGLE_WEATHER_API_KEY\s*=(.*)$' -and $Matches[1].Trim().Trim([char]34, [char]39)
+    })
+    if ($keyLine.Count -gt 0) {
+        $remoteEnv = "$remoteRoot/data/.env"
+        Invoke-Adb shell "mkdir -p $(ConvertTo-ShellPath "$remoteRoot/data")"
+        Invoke-Adb push $localEnv $remoteEnv
+        Invoke-Adb shell "chmod 600 $(ConvertTo-ShellPath $remoteEnv)"
+        Write-Host 'Weather credentials installed in the private board data directory.'
+    }
+}
+
 Write-Host "Verified $($files.Count) files. Starting Vayumitra..."
 Invoke-Adb shell "arduino-app-cli app start $appId"
 Invoke-Adb shell 'arduino-app-cli app ps'

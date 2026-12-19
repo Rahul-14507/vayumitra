@@ -120,11 +120,12 @@ Before wiring: check the UNO Q's logic levels (3.3 V) and ADC resolution/referen
 | Source | Used for | Notes |
 |---|---|---|
 | **Google Maps Platform Weather API** | Forecast: hourly up to 240 h, daily up to 10 days; current conditions; 24 h hourly history | Call from our own server code, keep the key off the client. Hourly results are paged (24 h per page by default), so set `pageSize` and follow `nextPageToken`. A no-cost demo key exists for prototyping with daily quota limits. |
+| **Open-Meteo** | Hourly forecast, including reference evapotranspiration and solar radiation | Used alongside Google for comparison, with independent SQLite caching. |
 | **Satellite rainfall** (candidate: NASA GPM IMERG) | Observed rainfall since last sync, to correct the soil water balance | Observation, not forecast. Confirm latency, resolution, access (likely needs a NASA Earthdata login) and India coverage before committing. IMD products are an alternative to check. |
 | **Local sensors** | Ground truth | Highest trust for the plot itself |
 | **Public soil / crop parameters** | Field capacity, wilting point, Kc by stage, stress thresholds | Use published FAO-56 style values, cite them in the report |
 
-**Open-Meteo is excluded**, as decided.
+Google Maps Weather and Open-Meteo are both integrated as independent forecast providers for comparison. The primary provider will be selected after evaluation.
 
 Reality check on "real time": nothing is live in the field. Every external value is stored with a **fetched-at timestamp**, and the UI always shows data age.
 

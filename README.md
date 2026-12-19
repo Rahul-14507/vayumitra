@@ -31,7 +31,49 @@ To test the production layout on the PC, run `npm.cmd --prefix frontend run buil
 | `GET /` | Built React application |
 | `GET /api/health` | API readiness and service identifier |
 | `GET /api/status` | Runtime mode, server uptime, live Bridge state and last ping/heartbeat if available |
+| `GET /api/plot`, `PUT /api/plot` | Read or update the plot configuration |
+| `GET /api/simulator`, `PUT /api/simulator` | Read or update the mock sensor scenario, seed and enabled state |
+| `GET /api/readings?limit=24` | Recent stored sensor samples, newest first (up to 500 per request) |
+| `GET /api/weather` | Selected coordinates, independent provider caches, freshness and forecast hours |
+| `PUT /api/weather/location` | Set the plot's Indian latitude and longitude and retrieve forecasts |
+| `POST /api/weather/refresh` | Request a refresh of both providers (one-minute minimum per provider) |
 | `GET /docs` | Interactive API documentation |
+
+## Plot configuration and simulated readings
+
+Stage 3 stores data in SQLite at `data/vayumitra.sqlite3` relative to the application root. The database is created and migrated automatically on startup. On the UNO Q this directory persists in the board's app folder through normal deployments and restarts. The `VAYUMITRA_DB_PATH` environment variable can select a separate local database for testing.
+
+Use the dashboard to edit the plot, soil water parameters, crop and growth stage, irrigation capacity and water, labour and budget constraints. The default tomato/loam configuration is illustrative and can be edited. Plot coordinates are optional until the weather integration is configured. Soil moisture thresholds must be ordered from wilting point through field capacity to saturation.
+
+The simulator generates seven observations per sample every ten seconds. Choose normal, dry, hot or heavy-rain conditions, set the random seed, or pause generation. The seed and sequence produce reproducible readings for the same plot and scenario. Each sample records a UTC timestamp, plot ID, source, scenario, sequence and interval; each observation contains sensor ID, value, unit and quality. Rainfall is an accumulation in millimetres for the simulated sampling interval. All observations are labelled as mock data. Existing history is preserved when the scenario or plot settings change.
+
+## Weather providers and offline forecast cache
+
+Select an Indian city preset or enter the plot's latitude and longitude directly in the Weather forecast section. The interface checks India's broad geographic bounds; confirm that manually entered coordinates are inside India. Saving the location updates the shared plot configuration, then requests a 72-hour forecast from each provider. The dashboard displays the providers side by side, with hourly details in Indian Standard Time. Open-Meteo also supplies reference evapotranspiration and solar radiation when available.
+
+### Google Weather API key
+
+Create or edit the ignored `.env` file in the repository root using `.env.example` as a template:
+
+```dotenv
+GOOGLE_WEATHER_API_KEY=
+```
+
+Enter your Google Maps Platform key with the Weather API enabled after the equals sign. The backend reads the environment variable or the file when it refreshes; the key stays out of frontend assets, API responses, logs and Git. Deploying with `./deploy.ps1` copies a populated `.env` to the board's persistent `data/.env` with restricted file permissions. An empty local key does not replace an existing board key. To configure the board key without a full app redeployment after filling `.env`:
+
+```powershell
+.\.cache\platform-tools\adb.exe shell mkdir -p /home/arduino/ArduinoApps/vayumitra/data
+.\.cache\platform-tools\adb.exe push .env /home/arduino/ArduinoApps/vayumitra/data/.env
+.\.cache\platform-tools\adb.exe shell chmod 600 /home/arduino/ArduinoApps/vayumitra/data/.env
+```
+
+Then press Refresh forecasts in the dashboard. Open-Meteo's public non-commercial endpoint works without a key.
+
+### Cache behavior
+
+SQLite schema version 2 adds a `weather_cache` table and preserves existing samples and plot settings. Each provider and coordinate pair has its own latest successful forecast. The backend checks every minute, refreshes after 30 minutes, and waits five minutes between automatic retry attempts. A failed request retains the previous valid cache. Fetch time and forecast valid hours are UTC; neither provider supplies an exact model issuance timestamp through these endpoints, so `issued_at` is null.
+
+Google hourly values are purged after one hour in accordance with the [Google Maps Platform Weather API terms](https://cloud.google.com/maps-platform/terms/maps-service-terms#22-weather-api). Open-Meteo's last successful forecast remains available offline and is labelled cached when stale, or expired when all forecast hours have passed. The UI shows when data is unavailable for a new location. Both sources are attributed, and either provider can fail independently.
 
 ## Phase 0 — Bridge communication
 
@@ -90,6 +132,16 @@ The script also supports an `adb.exe` already installed on your PATH. To open a 
 ```
 
 The CLI builds and flashes the C++ sketch onto the STM32 and starts `python/main.py` under Linux. That entry point serves the built React files and the API on port 8000 while running the existing Arduino Bridge loop. Run `./deploy.ps1` when a meaningful change is ready for board testing, in line with the deployment policy in [TASK.md](TASK.md).
+
+### Access the dashboard from a phone
+
+Connect the phone and UNO Q to the same Wi-Fi network, or connect the UNO Q to the phone's hotspot. Find the board's current Wi-Fi IPv4 address over USB:
+
+```powershell
+.\.cache\platform-tools\adb.exe shell ip -4 -brief addr show wlan0
+```
+
+Open `http://<board-ip>:8000` in the phone's browser. The current verified board address is `http://192.168.1.9:8000`. If the board changes networks or reconnects, check its address again. The dashboard and API run on the UNO Q, which needs power and a local network connection to serve the phone. The PC can be disconnected.
 
 See the official [Android Platform-Tools download](https://developer.android.com/tools/releases/platform-tools), [App CLI guide](https://docs.arduino.cc/software/app-lab/cli/cli) and [Bridge API reference](https://docs.arduino.cc/software/app-lab/bridge/bridge-api).
 

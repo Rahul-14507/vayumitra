@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import FieldPanel from './FieldPanel.jsx';
+import WeatherPanel from './WeatherPanel.jsx';
 
 const bridgeLabels = {
   connected: 'Connected',
@@ -126,10 +128,8 @@ export default function App() {
           </dl>
         </section>
 
-        <section className="detail-card readings" aria-labelledby="readings-heading">
-          <h2 id="readings-heading">Field readings</h2>
-          <p>Sensor data and plot configuration will be available once mock readings and storage are implemented.</p>
-        </section>
+        <WeatherPanel />
+        <FieldPanel />
       </main>
     </div>
   );

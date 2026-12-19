@@ -1,2 +1,11 @@
 # ignore app cache folder
 .cache/
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+python/static/
+data/
+.env
+.env.*
+!.env.example

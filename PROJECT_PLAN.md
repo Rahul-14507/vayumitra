@@ -1,5 +1,7 @@
 # Climate-Resilient Farm Decision Twin: Project Plan
 
+Use [TASK.md](TASK.md) for the current implementation order, milestone status and deployment conventions. The sections below retain the original project research and design details.
+
 **Problem statement:** Agriculture PS-05, Climate-Resilient Farm Decision Twin for Heat, Drought and Heavy Rain
 **Hardware:** Arduino UNO Q (4 GB), Linux MPU (Qualcomm QRB2210) + STM32U585 MCU
 **Core idea:** an **offline-first** plot-level digital twin that runs on the board in the field, is corrected by real sensor readings, and syncs weather data whenever connectivity is available.

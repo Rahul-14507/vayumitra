@@ -6,7 +6,29 @@ const unsigned long PING_FRAME_INTERVAL_MS = 120;
 const uint8_t MATRIX_BRIGHTNESS = 2; // Of 7 grayscale levels.
 const uint8_t MATRIX_ROWS = 8;
 const uint8_t MATRIX_COLS = 13;
-const uint8_t PING_FRAME_COUNT = 4;
+const uint8_t PING_FRAME_COUNT = 5;
+
+const char SMALL_HEART[MATRIX_ROWS][MATRIX_COLS + 1] = {
+  "0000000000000",
+  "0000110110000",
+  "0001111111000",
+  "0001111111000",
+  "0000111110000",
+  "0000011100000",
+  "0000001000000",
+  "0000000000000"
+};
+
+const char LARGE_HEART[MATRIX_ROWS][MATRIX_COLS + 1] = {
+  "0001100011000",
+  "0011110111100",
+  "0011111111100",
+  "0011111111100",
+  "0001111111000",
+  "0000111110000",
+  "0000011100000",
+  "0000001000000"
+};
 
 Arduino_LED_Matrix matrix;
 uint8_t matrixPixels[MATRIX_ROWS * MATRIX_COLS] = {};
@@ -41,12 +63,12 @@ void updatePingAnimation(unsigned long now) {
     return;
   }
 
-  // A dim diamond expands from the center with each successive frame.
+  // Alternate small and large hearts for two beats per received ping.
+  const auto &heart = frame % 2 == 0 ? SMALL_HEART : LARGE_HEART;
   for (int row = 0; row < MATRIX_ROWS; row++) {
     for (int col = 0; col < MATRIX_COLS; col++) {
-      const int distance = abs(row - 3) + abs(col - 6);
       matrixPixels[row * MATRIX_COLS + col] =
-          distance == static_cast<int>(frame) ? MATRIX_BRIGHTNESS : 0;
+          heart[row][col] == '1' ? MATRIX_BRIGHTNESS : 0;
     }
   }
   matrix.draw(matrixPixels);

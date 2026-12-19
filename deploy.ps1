@@ -51,17 +51,35 @@ $hostname = Invoke-Adb shell hostname
 Invoke-Adb shell 'command -v arduino-app-cli' | Out-Null
 Write-Host "Deploying Vayumitra to $hostname ($Serial)"
 
-# Include tracked and new, non-ignored project files. Runtime data and
-# host-side deployment tooling are excluded from the board copy.
-$files = @(git -C $PSScriptRoot ls-files --cached --others --exclude-standard | Sort-Object -Unique | Where-Object {
-    $_ -notin @('deploy.ps1', '.gitignore') -and
-    $_ -notmatch '(^|/)(data|\.cache|__pycache__)(/|$)' -and
-    (Test-Path -LiteralPath (Join-Path $PSScriptRoot $_) -PathType Leaf)
-})
+Write-Host 'Building the production React frontend...'
+Push-Location (Join-Path $PSScriptRoot 'frontend')
+try {
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Frontend build failed. Run npm ci in frontend if dependencies are missing.'
+    }
+} finally {
+    Pop-Location
+}
+
+# Include application source and freshly built static assets. The frontend
+# toolchain stays on the PC; only its production build is needed on the UNO Q.
+$sourceFiles = @(git -C $PSScriptRoot ls-files --cached --others --exclude-standard)
 if ($LASTEXITCODE -ne 0) {
     throw 'Unable to list project files with Git.'
 }
-foreach ($required in @('app.yaml', 'python/main.py', 'sketch/sketch.ino', 'sketch/sketch.yaml')) {
+$files = @($sourceFiles | Sort-Object -Unique | Where-Object {
+    $_ -notin @('deploy.ps1', '.gitignore') -and
+    $_ -notmatch '^(frontend|python/static)/' -and
+    $_ -notmatch '(^|/)(data|\.cache|\.venv|__pycache__|node_modules|\.env[^/]*)(/|$)' -and
+    (Test-Path -LiteralPath (Join-Path $PSScriptRoot $_) -PathType Leaf)
+})
+$staticDirectory = Join-Path $PSScriptRoot 'python/static'
+$files += @(Get-ChildItem -LiteralPath $staticDirectory -File -Recurse | ForEach-Object {
+    $_.FullName.Substring($PSScriptRoot.Length + 1).Replace('\', '/')
+})
+
+foreach ($required in @('app.yaml', 'python/main.py', 'python/requirements.txt', 'python/static/index.html', 'sketch/sketch.ino', 'sketch/sketch.yaml')) {
     if ($required -notin $files) {
         throw "Missing required application file: $required"
     }

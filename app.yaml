@@ -1,5 +1,6 @@
 name: vayumitra
-description: ""
-ports: []
+description: "Offline-first farm decision twin"
+ports:
+  - 8000
 bricks: []
 icon: 😀

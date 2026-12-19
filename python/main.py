@@ -1,31 +1,62 @@
+import threading
 import time
 
-from arduino.app_utils import App, Bridge
+import uvicorn
 
-sequence = 0
-
-
-def receive_heartbeat(counter: int, uptime_ms: int):
-    """Receive an independently generated heartbeat from the STM32."""
-    print(f"[MCU -> Python] Heartbeat {counter}, uptime={uptime_ms} ms", flush=True)
+from api import create_app
+from runtime_status import RuntimeStatus
 
 
-def loop():
-    global sequence
-    sequence += 1
+def main():
+    from arduino.app_utils import App, Bridge
+
+    runtime = RuntimeStatus(mode="uno-q")
+    sequence = 0
+    heartbeat_registered = False
+
+    def receive_heartbeat(counter: int, uptime_ms: int):
+        runtime.record_heartbeat(counter, uptime_ms)
+        print(f"[MCU -> Python] Heartbeat {counter}, uptime={uptime_ms} ms", flush=True)
+
+    def loop():
+        nonlocal sequence, heartbeat_registered
+        sequence += 1
+
+        try:
+            if not heartbeat_registered:
+                Bridge.provide("bridge_heartbeat", receive_heartbeat)
+                heartbeat_registered = True
+
+            reply = Bridge.call("bridge_ping", sequence)
+            success = reply == sequence
+            runtime.record_ping(sequence, success)
+            if success:
+                print(f"[Python -> MCU -> Python] Ping {sequence}: OK", flush=True)
+            else:
+                print(f"[Bridge] Unexpected reply: {reply}, expected {sequence}", flush=True)
+        except Exception as error:
+            runtime.record_ping(sequence, False)
+            print(f"[Bridge] Ping {sequence} failed: {error}; retrying", flush=True)
+
+        time.sleep(2)
+
+    server = uvicorn.Server(uvicorn.Config(create_app(runtime), host="0.0.0.0", port=8000))
+    web_thread = threading.Thread(target=server.run, name="vayumitra-http", daemon=True)
+    web_thread.start()
 
     try:
-        reply = Bridge.call("bridge_ping", sequence)
-        if reply == sequence:
-            print(f"[Python -> MCU -> Python] Ping {sequence}: OK", flush=True)
-        else:
-            print(f"[Bridge] Unexpected reply: {reply}, expected {sequence}", flush=True)
-    except Exception as error:
-        print(f"[Bridge] Ping {sequence} failed: {error}; retrying", flush=True)
+        deadline = time.monotonic() + 10
+        while not server.started and web_thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not server.started:
+            raise RuntimeError("Vayumitra HTTP server failed to start")
 
-    time.sleep(2)
+        print("Vayumitra API listening on port 8000", flush=True)
+        App.run(user_loop=loop)
+    finally:
+        server.should_exit = True
+        web_thread.join(timeout=10)
 
 
-print("Vayumitra Phase 0: Bridge test", flush=True)
-Bridge.provide("bridge_heartbeat", receive_heartbeat)
-App.run(user_loop=loop)
+if __name__ == "__main__":
+    main()

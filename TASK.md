@@ -11,7 +11,7 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 - Entire application runs on the UNO Q; Windows Git repository is source of truth. Develop and test software with simulation first; integrate physical hardware in Stage 12.
 - Retain tomato/loam and Wadule, Maharashtra as illustrative defaults pending confirmation; one zone only. Keep both weather providers and existing data/cache semantics.
 - BME280 (temp/humidity/pressure), two moisture probes at shallow/deep soil depths, raindrop-triggered ultrasonic bottle rain gauge (5–10 min measurements, relay-switched), solar cell for relative sunlight intensity, webcam, SIM800L, flow sensor, pump, two relay channels, OLED, buzzer, breadboard/wires. No tank-level use of ultrasonic sensor, solar power or wind sensor.
-- Support full local web dashboard on connected LAN/hotspot, GSM SMS/calls and optional GPRS where compatible coverage exists, and completely offline local intelligence/OLED/buzzer.
+- Support local web dashboard on LAN or UNO Q Wi-Fi AP, STM32-controlled GSM SMS/calls/DTMF and optional GPRS, and completely offline local intelligence/OLED/buzzer. Low-connectivity profile defaults to automatic with latched manual override; commercial profile uses dashboard-selected manual or automatic mode. Safety interlocks always apply. Webcam captures one daily image for stage, visual stress and periodic monitoring.
 - Do not automate physical pump operation before verifying fail-safe behavior. Preserve historical data, mock mode and board deployment workflow.
 
 ## Reusable completed foundations
@@ -43,7 +43,7 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 | 8 | Irrigation scenario scheduling and safe controller | Pending |
 | 9 | Flow measurement, anomaly detection and water accounting | Pending |
 | 10 | Connectivity, SMS/call alerts and local feedback | Pending |
-| 11 | Single-zone dashboard, reports and optional crop observation | Pending |
+| 11 | Single-zone dashboard, reports and daily crop imaging | Pending |
 | 12 | Physical sensor/actuator integration and calibration | Pending hardware |
 | 13 | Evaluation, baselines and acceptance testing | Pending |
 
@@ -70,24 +70,24 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 - [ ] Simulate no action, irrigate now/later/split using identical starting states, weather and ET.
 - [ ] Generate feasible schedule respecting crop deficit/stress, available water, pump flow/capacity, allowed time windows, runtime and rest constraints; compare water used and stress.
 - [ ] Rank feasible schedules and give explainable start time, duration, litres/mm, reason, uncertainty and alternatives. Store inputs, results and version.
-- [ ] Build mock pump command/acknowledgment/state machine, manual stop, maximum duration, fail-off, stale command rejection and restart behavior; define recommendation-only vs approved automatic mode.
+- [ ] Build mock pump command/acknowledgment/state machine, manual stop, maximum duration, fail-off, stale command rejection and restart behavior; implement persistent farm profiles, commercial exclusive manual/automatic modes and low-connectivity automatic default with latched manual START until farmer STOP (except safety trip). Verify mode transitions, manual override, stop and safe restart; network loss must not change mode.
 - **Acceptance:** Scheduler prefers defensible feasible timing/quantity and reacts to water limits and rain; unsafe or expired commands never run in mock control tests.
 
 ### Stage 9 — Flow monitoring and anomaly detection
 
 - [ ] Convert calibrated flow pulses to L/min and litres, log command state, expected flow and actual flow, reconcile planned/delivered volume and update applied irrigation.
 - [ ] Implement startup transient handling, persistent high/low/no-flow and unexpected-flow checks. Label suspected leak/blockage/pump/sensor fault with evidence, without claiming exact localization.
-- [ ] Generate simulated labelled normal and fault events, alert deduplication/recovery and safe mock pump stop for selected serious faults.
+- [ ] Generate simulated labelled normal and fault events for the separate anomaly service (not twin fault simulation), alert deduplication/recovery and safe mock pump stop for selected serious faults.
 - [ ] Produce water-use totals, per-run planned vs delivered volume and anomaly history.
 - **Acceptance:** Deterministic scenarios show normal flow, detectable anomalies and safe behavior; capture labelled detection outcomes for evaluation.
 
 ### Stage 10 — Connectivity and alert services
 
-- [ ] Preserve board-hosted LAN/hotspot dashboard, nonblocking provider sync and valid cache/source ages.
+- [ ] Preserve board-hosted LAN/hotspot dashboard; implement and validate secured UNO Q access point, phone access without internet and AP/station coexistence or deliberate switching. Maintain nonblocking provider sync and source ages.
 - [ ] Create connectivity state and offline-first alert queue/status; test Wi-Fi, simulated mobile data, SMS-only and fully offline modes.
-- [ ] Define and mock SIM800L SMS status and abnormal-flow alerts, call notification and optional GPRS weather sync; validate carrier/network and transport during hardware integration. No remote delivery claims without signal.
+- [ ] Define and mock STM32 SIM800L UART/AT driver, outgoing SMS recommendations/alerts/daily summaries, incoming authenticated STATUS/START/STOP, outgoing critical calls, incoming DTMF keypad interactions and optional GPRS weather sync via Linux request/validation; test carrier/transport/DTMF during hardware integration. No remote delivery claims without signal.
 - [ ] Model display/buzzer output for local status, irrigation recommendation and critical anomaly, including without internet.
-- [ ] Define authentication for settings and any remote control, rate limits, command validation and offline clock strategy. Calls are notification initially; voice dialogue is not committed.
+- [ ] Define authentication for settings and any remote control, rate limits, command validation and offline clock strategy. Authenticate pump commands and validate keypad/menu and prompt support; restrict to status if remote-control authentication is not reliable.
 - **Acceptance:** Mock communications honor available modes, alerts and model continue offline, status clearly identifies failed/queued delivery; decision engine never waits on network.
 
 ### Stage 11 — Dashboard and reporting
@@ -95,19 +95,19 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 - [ ] Revise React UI for one field/zone, shallow and deep moisture, atmospheric sensors, rainfall depth, relative sunlight, crop stage, ET/deficit, twin predictions and confidence.
 - [ ] Present recommended irrigation time/duration/litres, alternatives/reasoning, pump state, planned vs delivered volume, anomalies and water-use history/report.
 - [ ] Show sources, age, mode, calibration/quality and missing values; indicate mock vs physical. Test responsive phone layout and local access.
-- [ ] Confirm webcam use with team; if crop-stage estimation feasible, validate output and preserve manual crop stage. Do not block core scheduling on vision.
+- [ ] Implement one daily local crop snapshot, image history, validated growth-stage estimation and visual stress screening; retain manual crop stage and label uncertainty. Do not block scheduling on vision; no continuous video stream.
 - [ ] Optional PWA caching/installability only if secure context and target phone support are verified; local web browser remains primary.
 - **Acceptance:** End-to-end mock irrigate/alert/report workflow accessible locally from phone without internet when LAN link remains.
 
 ### Stage 12 — Physical integration
 
 - [ ] Confirm components, voltage levels, interfaces, pin assignments and supplies, two independent relay channels, pump protection, modem burst-current supply and safe solar-cell ADC conditioning before wiring.
-- [ ] Wire/calibrate BME280, shallow/deep soil probes, sunlight cell, flow sensor, rain detector, ultrasonic bottle gauge, OLED and buzzer. Validate webcam interface if retained.
+- [ ] Wire/calibrate BME280, shallow/deep soil probes, sunlight cell, flow sensor, rain detector, ultrasonic bottle gauge, OLED and buzzer. Validate webcam interface and one-snapshot-per-day scheduling.
 - [ ] Implement MCU nonblocking acquisition, pulse counting, wetness-triggered sampling every 5–10 min, gauge relay power sequencing, timestamp/quality/sequence buffering and Bridge acknowledgments/replay; preserve heartbeat.
 - [ ] Calibrate both moisture probes per soil and probe depth, flow pulse factor, gauge volume/catchment conversion and solar-cell proxy. Validate rainfall session start/stop, retained water, reset/drain and invalid ranges.
 - [ ] Validate pump relay control and fail-off, safe maximum runtime, no-flow protection and emergency stop before enabling automatic irrigation.
-- [ ] Test SIM800L using actual compatible 2G SIM/network for SMS and calls; validate GPRS data/API transport if feasible, otherwise use local ET and SMS/calls only.
-- [ ] Verify real data persists, corrects twin and feeds scheduler; local OLED/buzzer operation and alert behavior during network and Linux/Bridge interruptions.
+- [ ] Test STM32-controlled SIM800L using actual compatible 2G SIM/network for inbound/outbound SMS, calls and DTMF; validate GPRS data/API transport if feasible, otherwise use local ET and SMS/calls only.
+- [ ] Verify configured 1-minute sensor cadence, 5-minute/event-driven twin cadence, 30–60-minute weather sync, continuous flow monitoring and daily camera capture. Verify real data persists, corrects twin and feeds scheduler; local OLED/buzzer operation and alert behavior during network and Linux/Bridge interruptions.
 - **Acceptance:** Rig can safely sample, measure rain and delivered water, execute approved irrigation and demonstrate anomalies; limitations and actual GSM/PWA/vision verification documented. Mock mode remains available.
 
 ### Stage 13 — Evaluation and acceptance testing
@@ -123,8 +123,8 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 - Final crop and site/season, zone area, soil/root layer depths and calibration.
 - Exact components, safe supplies/relay ratings, rain gauge geometry and drainage approach, flow meter placement, solar-cell calibration and clock strategy.
-- GSM carrier/SIM and actual 2G coverage; secure GPRS transport; SMS/call interaction design; offline local network access.
-- Final irrigation control authorization/interlocks; primary forecast provider; webcam role and validation.
+- GSM carrier/SIM and actual 2G coverage; secure GPRS transport; exact SMS/DTMF authentication, prompts/menu; UNO Q AP support and station coexistence.
+- Final irrigation control authentication/interlocks and mode-transition validation; primary forecast provider; daily image model and capture quality validation.
 - Multi-zone allocation is future scope, outside the current release scope.
 
 ## Deployment and working conventions

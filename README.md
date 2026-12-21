@@ -6,9 +6,10 @@ VayuMitra is an offline-first farm water intelligence system for Arduino UNO Q, 
 
 We are building a single irrigation zone with shallow and deep soil moisture readings, BME280 temperature/humidity/pressure, a raindrop-triggered ultrasonic bottle rain gauge, relative sunlight measurement from a solar cell, webcam, flow sensor, pump, two relay channels (pump and ultrasonic power), SIM800L, OLED and buzzer.
 
-- Connected farms: local web dashboard and live weather/ET forecasts where available.
-- Farms without Wi-Fi: SMS and call notifications with compatible 2G coverage; optional GPRS sync if supported.
-- Fully offline: local sensor-based water balance and estimated ET, scheduling, OLED and buzzer; no remote delivery without a network.
+- Commercial farms: local web dashboard with exclusive manual or automatic control mode, and live weather/ET forecasts where available.
+- Farms without Wi-Fi: automatic irrigation by default, manual START/STOP override, STM32-controlled SMS and call/keypad features with compatible 2G coverage, optional GPRS sync.
+- Fully offline: local sensor-based water balance and estimated ET, scheduling, UNO Q local Wi-Fi access point (planned; hardware validation pending), OLED and buzzer; no cellular delivery without coverage. Manual starts remain active until farmer STOP except safety protections.
+- The webcam captures one crop snapshot daily for crop-stage estimation, visible stress screening and periodic visual monitoring.
 - Solar cell is a measurement input, not a power source. Ultrasonic sensor is dedicated to the rain gauge, not water tank level. No anemometer is planned.
 
 **Implemented:** UNO Q deployment, Bridge, React/FastAPI, SQLite, mock readings, weather providers and existing tomato digital twin. **Planned:** new hardware data contract, layer-aware twin and local ET fallback, predictive scheduling, flow anomaly detection and water reporting, GSM/local alerts, physical integration and baseline evaluation. The setup and API descriptions below document the existing working software; they are not claims that the planned features have been implemented.
@@ -163,6 +164,6 @@ Connect the phone and UNO Q to the same Wi-Fi network, or connect the UNO Q to t
 .\.cache\platform-tools\adb.exe shell ip -4 -brief addr show wlan0
 ```
 
-Open `http://<board-ip>:8000` in the phone's browser. The current verified board address is `http://192.168.1.9:8000`. If the board changes networks or reconnects, check its address again. The dashboard and API run on the UNO Q, which needs power and a reachable local network connection to serve the phone. The PC can be disconnected. Under the new plan, farmers without Wi-Fi will instead receive SMS/call notifications if compatible 2G coverage is available; without any network they will use the OLED/buzzer. Those interfaces are planned, not implemented yet.
+Open `http://<board-ip>:8000` in the phone's browser. The current verified board address is `http://192.168.1.9:8000`. If the board changes networks or reconnects, check its address again. The dashboard and API run on the UNO Q, which needs power and a reachable local network connection to serve the phone. The PC can be disconnected. A secured board-hosted Wi-Fi access point is planned for phone access without a router or internet; SMS/call/keypad interactions will use compatible 2G coverage, and OLED/buzzer will provide local feedback. These new interfaces are planned, not implemented yet.
 
 See the official [Android Platform-Tools download](https://developer.android.com/tools/releases/platform-tools), [App CLI guide](https://docs.arduino.cc/software/app-lab/cli/cli) and [Bridge API reference](https://docs.arduino.cc/software/app-lab/bridge/bridge-api).

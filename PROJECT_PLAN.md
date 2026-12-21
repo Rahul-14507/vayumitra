@@ -25,7 +25,7 @@ Build an offline-first irrigation decision system that determines **when, where 
 
 - One irrigation zone with shallow and deep probes in the same soil profile, not two zones.
 - Reuse tomato and Wadule, Maharashtra as existing illustrative crop/location defaults until final pilot parameters are selected.
-- Physics-based predictive model; no mandatory ML for scheduling. Webcam-assisted crop-stage estimation is a candidate feature, with manual crop-stage entry as fallback; final webcam workflow is not yet confirmed.
+- Physics-based predictive model; no mandatory ML for scheduling. Daily camera-based crop-stage estimation, visual stress screening and crop monitoring; manual crop-stage entry remains available.
 - No cloud dependency for local sensing, state updates, scheduling or pump safety. Full dashboard runs on UNO Q Linux.
 - Software/mock workflow first; integrate hardware after the software is functional, followed by physical validation.
 - No separate soil temperature probe, wind sensor or tank-level ultrasonic sensor in the current hardware scope. Solar cell is an intensity sensor only, not a power source.
@@ -41,7 +41,7 @@ Build an offline-first irrigation decision system that determines **when, where 
 | Relay channel 1 | Pump power switching |
 | Relay channel 2 | Ultrasonic sensor power switching for rain gauge sampling |
 | Solar cell | Calibrated relative solar intensity proxy; not powering the device |
-| Webcam | Crop observation; potential crop-stage estimation |
+| Webcam | Daily crop snapshot for stage estimation, visual stress screening and monitoring |
 | Arduino UNO Q | STM32 acquisition/control and Linux storage/model/application |
 | SIM800L | SMS, voice calls and optional GPRS on compatible 2G network |
 | Flow sensor | Flow rate (L/min) and delivered water (L), anomaly input |
@@ -63,44 +63,217 @@ Confirm sensor/module variants, pins, logic levels, ADC input conditioning, I2C 
 
 Calibration: compare known poured volumes and independent measured depth; test splash, condensation, wet sensor persistence, container shape and gauge reset. If gauge is unavailable, label rainfall estimates/unknowns rather than inventing zero rainfall.
 
-## 4. Architecture
+## 4. Detailed system architecture
 
-```
- BME280 | shallow/deep probes | solar cell | rain detector
- ultrasonic rain gauge | flow sensor | SIM800L | OLED/buzzer
- pump relay | gauge-power relay
-                  |
-         STM32 real-time I/O
-   sampling, pulse counting, rain sessions,
-   buffering, relay fail-safe and local protection
-                  |
-           Arduino Bridge (RPC)
-                  |
-         UNO Q Linux / Debian
-   SQLite + weather sync + sensor quality
-   digital twin / ET / deficit / scheduling
-   flow anomaly analysis + alerts + water reports
-   FastAPI + React local dashboard
-                  |
-    Wi-Fi/LAN or phone hotspot (if available)
-    GSM via modem (SMS/calls, optional GPRS)
-    Webcam via suitable board interface
+### 4.1 System topology
+
+```mermaid
+flowchart TB
+  subgraph FIELD["Single-zone field hardware"]
+    S["BME280 + two soil probes + solar cell"]
+    R["Raindrop + ultrasonic gauge"]
+    F["Flow sensor"]
+    P["Pump + relay"]
+    G["Gauge power relay"]
+    M["SIM800L"]
+    O["OLED + buzzer"]
+    C["Webcam"]
+  end
+  subgraph MCU["STM32 MCU"]
+    ACQ["Timed acquisition"]
+    RAIN["Rain session manager"]
+    FLOW["Flow pulse counter"]
+    CTRL["Pump controller / interlocks"]
+    MODEM["UART AT modem manager"]
+    LOCAL["Local display / alarms"]
+    BUF["Event buffer + Bridge"]
+    ACQ --> BUF
+    RAIN --> BUF
+    FLOW --> BUF
+    FLOW --> CTRL
+    CTRL <--> BUF
+    MODEM <--> BUF
+    LOCAL <--> BUF
+  end
+  S --> ACQ
+  R <--> RAIN
+  RAIN --> G
+  F --> FLOW
+  CTRL --> P
+  M <--> MODEM
+  LOCAL --> O
+  subgraph LINUX["UNO Q Linux MPU"]
+    RPC["Bridge gateway"]
+    DB[("SQLite")]
+    Q["Calibration / quality"]
+    W["Weather sync"]
+    ET["ET service"]
+    CV["Daily image / vision"]
+    T["Digital twin"]
+    SCH["Irrigation scheduler"]
+    A["Flow anomaly service"]
+    N["Alert router"]
+    UI["FastAPI / React"]
+    RPC <--> DB
+    DB --> Q
+    Q --> T
+    Q --> ET
+    W --> ET
+    W --> DB
+    ET --> T
+    CV --> T
+    CV --> DB
+    T <--> DB
+    T --> SCH
+    SCH --> RPC
+    SCH --> DB
+    RPC --> A
+    A --> N
+    A --> DB
+    N --> RPC
+    DB <--> UI
+    UI --> RPC
+    RPC <--> W
+  end
+  BUF <-->|"Arduino Bridge RPC"| RPC
+  C --> CV
+  W <-->|"Wi-Fi or validated GPRS"| WEATHER["Forecast providers"]
+  UI <-->|"LAN / board Wi-Fi AP"| PHONE["Dashboard"]
+  M <-->|"GSM SMS / voice / keypad"| FARMER["Farmer phone"]
 ```
 
-The MCU/Linux division is proposed; confirm modem and display control integration before implementation. Keep relay control and sampling responsive across app/network interruptions. Preserve the verified Bridge heartbeat and LED indication. Store timestamps, unit, source, quality, calibration and sequence IDs. Separate mock and physical data, never silently substitute simulation for a failed real sensor. Use persistent SQLite with migrations preserving existing history.
+The STM32 owns physical outputs and time-critical sensing. Linux owns the predictive model, storage, vision and web application. No internet does **not** mean Linux is unavailable: the full local scheduler continues on Linux. If Linux itself fails, fresh predictive schedules are unavailable, but STM32 safety, acquisition, basic GSM commands/status and local alerts can continue within implemented capabilities.
+
+### 4.2 Module boundaries
+
+| Module | Processor | Inputs | Outputs/responsibilities |
+|---|---|---|---|
+| Sensor sampler | MCU | BME280, two soil probes, solar cell | Timestamped observations and validity |
+| Rain manager | MCU | Raindrop detector, ultrasonic distance | Gauge relay, sampling sessions, distance events |
+| Flow counter | MCU | Meter pulse interrupts | Pulse count, rate, delivered volume |
+| Pump controller | MCU | Authorized commands and flow interlocks | Relay state, ACK, actual start/stop, fault reason |
+| Modem manager | MCU | UART AT responses, message/call requests | Incoming SMS/DTMF, outgoing alerts, registration and GPRS status |
+| Local display/alert | MCU | Actual state, cached model summary, faults | OLED status, buzzer |
+| Bridge gateway | Both | Typed observations, commands and events | ACK, replay, bounded buffering |
+| Storage/quality | Linux | Samples, calibration, events | SQLite history, calibrated inputs, quality flags |
+| Weather/connectivity | Linux | Providers, Wi-Fi/AP and modem transport | Valid forecasts, cache and source age |
+| ET | Linux | Forecast or local temperature history, Kc | Reference/crop ET, method and uncertainty |
+| Digital twin | Linux | Layer moisture, rain, irrigation, ET, crop stage | Root-zone deficit, future state and stress |
+| Scheduler | Linux | Twin state, policy and water/pump constraints | Ranked feasible schedules and explanations |
+| Anomaly service | Linux | Flow history, pump state, baseline | Suspected fault, evidence and severity |
+| Camera/vision | Linux | One crop image daily | Growth stage, visible stress flags, crop history |
+| Reports/alerts | Linux | Schedules, anomalies, water use | Reports, messages and notification requests |
+| Web application | Linux | Persisted/latest data, authorized user actions | Dashboard, control, configuration, reporting |
+
+Intended interfaces: BME280 and OLED via I2C (verify addresses), conditioned analog soil/solar readings, raindrop and ultrasonic GPIO (verify signal levels), flow interrupt, relay/buzzer outputs, SIM800L UART, camera via supported Linux camera/USB interface. Exact pins and electrical interfaces are pending verification.
+
+### 4.3 Sampling and processing cadence
+
+| Task | Initial interval |
+|---|---|
+| BME280, each soil moisture depth, solar cell | 1 minute |
+| Raindrop detector | Continuous nonblocking polling |
+| Ultrasonic gauge | Every 5–10 minutes during rain; initial/final readings where applicable |
+| Flow pulses | Continuous interrupt counting; periodic rate windows, including pump-off monitoring |
+| Pump safety | Continuous nonblocking MCU loop |
+| Twin and schedule | Every 5 minutes or a material event (rain, irrigation, fault, crop-stage update) |
+| Weather sync | Every 30–60 minutes when transport available; respect provider limits |
+| Webcam | One image per day at consistent local daylight time |
+| OLED/buzzer | State/event-driven with periodic status refresh |
+
+Configurable intervals; use actual elapsed times and account for gaps.
+
+### 4.4 Bridge/data sequence
+
+```mermaid
+sequenceDiagram
+  participant M as STM32
+  participant L as Linux gateway
+  participant D as SQLite
+  participant T as Twin / scheduler
+  participant U as Dashboard
+  M->>L: Sample / rain / flow / state events
+  L->>D: Validate and persist
+  L-->>M: ACK persisted event sequence
+  D->>T: Observations, prior state, valid weather
+  T->>D: Corrected state and ranked schedule
+  D-->>U: Status, recommendation, explanation
+  opt Automatic run due and authorized
+    T->>L: Command with limits and expiry
+    L->>M: Validated pump command
+    M-->>L: Actual start state / ACK
+    M->>L: Flow totals and stop/fault event
+    L->>D: Persist actual outcome
+    D->>T: Assimilate delivered water and recompute
+  end
+```
+
+Extend Arduino Bridge RPC with typed observation batches, rain/flow events, pump/safety state, commands and acknowledgments, modem status/messages, display summaries and clock synchronization. Each event identifies schema version, zone, sensor, source, quality, units, boot ID, sequence and timestamp or MCU uptime. Each command identifies its actor, mode, unique ID, expiry, limits and acknowledged outcome. Deduplicate replay by boot/sequence, buffer within explicit capacity during interruption, mark overflow/gaps, and keep the existing heartbeat and LED indication. Never silently substitute simulated readings for missing physical readings.
+
+### 4.5 Persistence and API boundaries
+
+Extend existing SQLite schemas with migrations preserving older records. Proposed logical entities (physical schema to be finalized):
+
+| Entity | Contents |
+|---|---|
+| Zone/configuration | Soil layers, crop/stage/Kc, area, operating profile, mode, pump constraints |
+| Calibration/observations | Sensor ID, raw/calibrated units, timestamp, source, quality |
+| Rain sessions | Wetness, distance, increments, overflow/reset |
+| Forecast / ET | Fetch/valid times, source, method, confidence |
+| Twin/scenarios | State, deficit, correction residuals, candidates and stress |
+| Schedule / command / run | Proposed time/volume, authorization, ACK, actual start/stop, volume and reason |
+| Flow/anomalies | Rate/volume, expected range, evidence, severity, resolution |
+| Alerts/communication | Channel, attempts, delivery status, deduplication |
+| Crop images / vision | Image reference, capture time, predicted stage/stress/confidence |
+
+Keep daily images in bounded board-local files with SQLite metadata. Dashboard actions pass through FastAPI authorization and the same pump command policy as the scheduler; no direct UI-to-GPIO path. Actual relay state and measured flow, not requested state, define irrigation outcomes.
+
 
 ## 5. Connectivity and farmer experience
 
 | Mode | Weather/ET | Interaction and alerts |
 |---|---|---|
 | Wi-Fi / connected commercial farm | Live provider forecast and reference ET where available; local measurements correct model | Full dashboard over reachable LAN, local alerts; optional SMS/calls |
-| No Wi-Fi, compatible 2G mobile data | Attempt periodic compact weather sync via SIM800L GPRS, if networking/API transport and carrier support are validated; otherwise local/cached estimates | SMS status/alerts and call notification; local display and buzzer |
-| 2G voice/SMS only | Valid cached forecast or local ET and observed rainfall | SMS status/alerts, call notification, OLED/buzzer |
-| No network at all | Local computation, sensor observations and valid cache only | OLED/buzzer; queue alerts when useful, no remote delivery |
+| No Wi-Fi, compatible 2G mobile data | Attempt periodic compact weather sync via SIM800L GPRS, if networking/API transport and carrier support are validated; otherwise local/cached estimates | SMS status/control, calls/keypad, local AP dashboard, OLED/buzzer |
+| 2G voice/SMS only | Valid cached forecast or local ET and observed rainfall | SMS status/control, calls/keypad, AP dashboard, OLED/buzzer |
+| No network at all | Local computation, sensor observations and valid cache only | Local AP dashboard, OLED/buzzer; queue useful alerts, no remote delivery |
 
-No Wi-Fi does not imply no cellular coverage. SIM800L is 2G-only; test the selected SIM/carrier, voice/SMS, data, authentication and HTTPS compatibility at the actual location. Do not promise calls/SMS with no cellular signal. Calls are initially notification only; spoken content or call-based command handling would need additional design and validation. Prefer basic SMS status/alerts first; any pump-control commands require authentication, anti-replay, local interlocks and explicit approval.
+### 5.1 Network selection and local access
 
-The existing phone-hotspot/LAN dashboard path remains valid for connected users and pilot testing. A board-hosted AP is optional and unverified; without a local link a phone cannot reach the web app. Maintain local clock/timestamps without internet, avoid blocking on sync, preserve valid cache on failures, show connectivity/data age and respect provider retention restrictions. Keep secrets server-side.
+```mermaid
+flowchart TD
+  A["Local application + sensor pipeline always active"] --> B{"Wi-Fi internet reachable?"}
+  B -->|Yes| C["Sync forecasts over Wi-Fi"]
+  B -->|No| D{"Compatible 2G data and secure API path?"}
+  D -->|Yes| E["Periodic compact forecast fetch over GPRS"]
+  D -->|No| F["Valid cache, otherwise local ET / reduced confidence"]
+  C --> G["Local twin and scheduler"]
+  E --> G
+  F --> G
+  G --> H["Dashboard on LAN or UNO Q AP"]
+  G --> I{"GSM registered?"}
+  I -->|Yes| J["SMS / call alerts and authenticated commands"]
+  I -->|No| K["OLED / buzzer; queue useful alerts"]
+```
+
+The AP is a planned product capability, not evidence of verified board configuration. Farmer joins a secured board Wi-Fi network and opens a stable local address, even with mobile data disabled. Validate AP support, DHCP/address discovery, phone behavior without internet and whether station/AP coexistence is possible; if not, deliberately switch modes without interrupting sensing or irrigation. Wi-Fi internet is preferred for weather; GPRS is conditional, never mandatory.
+
+### 5.2 SIM800L ownership and cellular flow
+
+STM32 controls SIM800L via nonblocking UART AT command state machine, including registration, incoming notifications and retry/backoff. This keeps basic SMS/call communication and safety status independent of the Linux application, not dependent on internet. Linux supplies richer recommendations/reports, composes alert requests and owns forecast validation/caching and API credentials. When Wi-Fi fails, Linux can request a compact GPRS transfer via MCU/modem if secure transport, carrier and modem firmware support it; otherwise use local ET/cache. Validate data path, response size, timeouts, TLS and resource use before committing; do not expose secrets or pretend GPRS is verified.
+
+| Interaction | Intended behavior |
+|---|---|
+| Outgoing SMS | Recommendation, abnormal-flow alert, daily water summary, command ACK/fault reason |
+| Incoming SMS | STATUS and authenticated START/STOP requests under selected control policy |
+| Outgoing call | Critical anomaly notification; follow with SMS details where possible |
+| Incoming call | Authenticated keypad (DTMF) interaction, status and permitted pump commands; validate exact firmware and prompt/audio support |
+| GPRS | Optional periodic weather refresh, not required for local intelligence |
+
+Incoming message/call -> MCU validates identity, command freshness/authentication and control policy -> for permitted local action, MCU controller validates interlocks and executes or rejects -> send actual-state ACK -> publish event via Bridge for persistence. Linux provides rich status when available; MCU can report current pump/flow/sensor state and cached summary with age during Linux downtime. Use authorized recipient numbers plus suitable command authentication/replay protection, rate limits and audited command IDs; never rely on caller ID alone for START. If secure authentication is unavailable, restrict interaction to status and disable remote actuation. Exact SMS syntax, DTMF menu, PIN and voice prompts remain implementation details. DTMF capability reference: [SIM800 AT command manual](https://cdn-shop.adafruit.com/datasheets/sim800_series_at_command_manual_v1.01.pdf). No cellular service means no SMS/calls, but the AP and local display remain available if their processors are running.
+
+
+Maintain local time, nonblocking weather sync, valid cache, provider retention rules and server-side secrets.
 
 ## 6. ET, dual-depth digital twin and demand
 
@@ -121,11 +294,111 @@ Simulate no irrigation, irrigate now, delay and split irrigation under the same 
 
 Flow monitoring: calibrate pulses per litre; learn/define expected flow per pump state, allow startup transients, flag persistent low/no flow, high flow and unexpected flow with pump off. Potential leak/blockage/pump/sensor faults are ambiguous with one flow meter and no line-pressure sensor; ambient BME280 pressure is not irrigation line pressure. Report suspected anomaly and severity, not exact localization. Track delivered vs planned volume and flag discrepancy. Fault detection depends on meter placement and faults affecting measured flow.
 
-Use a mock pump/controller first. Validate relay fail-off on startup, maximum runtime, no-flow stop, manual emergency stop, stale command handling and restart behavior before real automatic actuation. Recommend/confirm mode can be demonstrated until interlocks are tested. Water availability is configured/estimated; no tank-level sensor.
+Use a mock pump/controller first. Validate relay fail-off on startup, maximum runtime, no-flow stop, manual emergency stop, stale command handling and restart behavior before real automatic actuation. Use simulated control until interlocks are tested. Water availability is configured/estimated; no tank-level sensor.
+
+### 7.1 Operating profiles and control policy
+
+Control profile is a persistent farm configuration, independent of current network status. Loss of Wi-Fi must not silently change a commercial farm's manual mode into automatic mode.
+
+| Profile | Normal operation | Manual operation |
+|---|---|---|
+| Low-connectivity farm | Automatic by default; local Linux schedules and STM32 executes | Farmer can explicitly start/stop via authenticated dashboard on board AP, SMS or call keypad when available. A manual start latches control until an explicit manual stop, rather than ending at the model-recommended duration. Safety limits still apply. |
+| Commercial farm | Farmer chooses either fully automatic or fully manual via dashboard | In manual mode, recommendations remain advisory; farmer explicitly starts and stops. No scheduler-originated start or stop. Safety limits still apply. In automatic mode, scheduler starts/stops based on approved schedule; emergency stop always available. |
+
+On no-connectivity farms, the board AP is the local manual-control interface even without internet or cellular. No extra physical switch is assumed in the current parts list. If no phone/local interface is reachable, automatic operation continues with local status; add a physical emergency-stop mechanism if needed before unattended field use.
+
+Proposed transition rule: manual override suspends automatic starts until the farmer stops; after stop recompute before resuming automatic operation, respecting minimum off time and preventing immediate unintended restart. Commercial mode changes require explicit confirmation and safe reconciliation of any active run. Network loss alone never transfers control ownership. A safety trip may stop a manual run; fault recovery must not silently restart it.
+
+### 7.2 Pump state machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> Idle: boot / relay OFF
+  Idle --> AutoRunning: automatic mode + valid due schedule
+  Idle --> ManualRunning: authorized manual START
+  AutoRunning --> Idle: target achieved / schedule stop
+  AutoRunning --> ManualRunning: explicit low-connectivity override
+  AutoRunning --> Idle: authorized STOP
+  ManualRunning --> Idle: farmer STOP
+  AutoRunning --> FaultLocked: protective trip
+  ManualRunning --> FaultLocked: protective trip
+  Idle --> FaultLocked: unsafe condition
+  FaultLocked --> Idle: fault cleared + authorized reset
+```
+
+Manual mode does not mean unrestricted runtime: MCU-enforced maximum safe runtime, no-flow/dry-run protection, electrical/relay safety, severe anomaly stop, and emergency stop override all run modes. MCU rejects duplicate, expired or unauthorized commands and returns actual relay state plus rejection/stop reason. Automatic target is measured delivered litres or bounded runtime; persist whether planned water was achieved. On reset, relay defaults off. After a Linux/Bridge failure, do not start an unvalidated new automatic run; an already accepted bounded run may finish only under MCU safety policy, otherwise safely stop. Validate this failure policy on the rig before unattended operation.
+
+### 7.3 Predictive decision lifecycle
+
+```mermaid
+flowchart TD
+  A["Read shallow/deep moisture, BME280, measured rain, delivered water"] --> Q["Calibrate, flag missing/drifting data"]
+  Q --> T["Correct root-zone storage / estimate deficit"]
+  W["Valid forecast or local ET + crop stage"] --> T
+  T --> S["Simulate no irrigation, now, delay, split"]
+  S --> C["Filter by water allowance, pump capacity and operating constraints"]
+  C --> R["Rank by crop protection, water use and uncertainty"]
+  R --> K{"Control mode / override"}
+  K -->|"Manual"| U["Show recommendation; wait for farmer command"]
+  K -->|"Automatic, due"| P["Send bounded command to MCU"]
+  U -->|"Authorized START"| P
+  P --> F["Measure actual flow and monitor safety"]
+  F --> B["Log delivered water, stop reason / alerts"]
+  B --> T
+```
+
+The twin simulates irrigation alternatives, **not equipment failures**. A separate flow anomaly service detects suspected faults and sends evidence to scheduler/controller; scheduler can pause or revise plans if irrigation is unavailable. Fault injection is for validation of the anomaly service, not a twin feature.
+
+### 7.4 Flow anomaly response
+
+1. MCU counts pulses and computes rate/volume windows. Check startup grace, pump state and local protection continuously; flag severe no-flow/dry-run promptly.
+2. Linux anomaly service compares observed flow to calibrated operating bands and time-series persistence; high/low/no/undemanded flow becomes a suspected anomaly with evidence. No line pressure or exact localization is claimed.
+3. Serious anomalies trigger the MCU protective stop (local checks remain active independently). Less severe anomalies notify the farmer and mark schedule reliability; no automatic restart following a protective trip.
+4. Store onset, measurements, action, resolution and notification status. OLED/buzzer locally; dashboard and optional SMS/call when reachable.
+
+### 7.5 Rain gauge control sequence
+
+```mermaid
+flowchart TD
+  A["Poll raindrop sensor"] --> B{"Wet?"}
+  B -->|No| A
+  B -->|Yes| C["Start / continue rain session"]
+  C --> D["Power ultrasonic using relay"]
+  D --> E["Wait for stabilization; filter distance readings"]
+  E --> F["Power sensor OFF"]
+  F --> G["Validate distance and calculate incremental rain from calibrated geometry"]
+  G --> H["Transmit increment / quality to Linux"]
+  H --> I{"Still wet?"}
+  I -->|Yes| J["Wait 5–10 min without blocking other tasks"]
+  J --> D
+  I -->|No| K["Dry timeout / final valid sample; close session"]
+  K --> A
+```
+
+Linux persists valid increments and feeds them into the current water balance; negative changes from draining/reset and overflow are flagged, not interpreted as rainfall. The MCU keeps polling and sampling even if Linux is temporarily unavailable, buffering within configured capacity.
+
 
 ## 8. Software and UI
 
 Reuse current FastAPI, SQLite, React/Vite, App Lab and USB ADB deployment. Extend existing models, simulator, storage, weather and twin modules without breaking historical records. Add separable scheduler, flow anomaly detector, pump command/acknowledgment, rainfall processing, connectivity/modem and alert/report services. Proposed API/UI features: single field zone with shallow/deep readings and twin state, ET/rain/deficit sources, irrigation schedule and explanation, actual vs planned litres, pump status, anomalies, data quality and connectivity, water-use history/report. Offline alerts remain useful without the web UI.
+
+### 8.1 Daily camera workflow
+
+Capture one image per day at a consistent daylight time using the Linux-side webcam. Store timestamp, local file reference and capture quality. Run local image analysis for crop-stage classification, visible indicators associated with water stress and periodic visual monitoring; the dashboard displays the latest snapshot and history, not a continuous video stream. Use crop-stage estimates as a proposed update to Kc only when adequately validated/confident; retain farmer-selected stage as fallback. Visible wilting/discoloration are nonspecific and do not independently trigger pump operation. Fuse validated visual observations with soil moisture and twin estimates. Camera failure/poor image quality must not prevent irrigation scheduling.
+
+### 8.2 Failure and recovery behavior
+
+| Condition | Response |
+|---|---|
+| Internet unavailable | Continue sensing, estimation, scheduling, local AP/dashboard; use valid cache or local ET |
+| 2G unavailable | No cellular alert delivery; local alerts continue and useful notifications queued with expiry |
+| Linux/Bridge unavailable | MCU acquisition, local safety, basic GSM status and bounded buffering continue; fresh predictions/dashboard unavailable; no unsafe or stale new automatic start |
+| Probe missing/drifting | Flag source, use remaining depth/model with reduced confidence; do not claim precision |
+| Rain gauge invalid | Flag rainfall unknown; use valid alternative estimate with provenance if available |
+| Flow sensor fault/severe deviation | Protective stop when warranted, fault lock and notification; no automatic restart |
+| Camera unavailable | Preserve manual/last validated stage with age; no fabricated image inference |
+| Reboot/power loss | Relay fail-off; restore configuration, reconcile acknowledged actual state and history, recompute schedule before enabling automatic starts |
+
 
 ## 9. Validation and acceptance testing
 
@@ -135,4 +408,4 @@ End-to-end acceptance test: verify connected forecasts and recommendations, two-
 
 ## 10. Implementation and outstanding choices
 
-Follow TASK.md: retain completed deployment, storage, weather and core twin foundations; next adapt the data contract and simulator, then ET/dual-depth model, irrigation scheduler/control, anomaly and communication services, dashboard/reporting, physical integration, evaluation. Confirm final crop/location, actual sensor/relay/modem/pump variants, soil depths/layer parameters, bottle dimensions/catchment, flow meter placement, calibration, secure controller policy, 2G SIM/network, offline clock, webcam role and solar-cell calibration. Keep multi-zone automation, satellite rainfall, extra sensors and full agronomic interventions outside the current MVP.
+Follow TASK.md: retain completed deployment, storage, weather and core twin foundations; next adapt the data contract and simulator, then ET/dual-depth model, irrigation scheduler/control, anomaly and communication services, dashboard/reporting, physical integration, evaluation. Confirm final crop/location, actual sensor/relay/modem/pump variants, soil depths/layer parameters, bottle dimensions/catchment, flow meter placement, calibration, secure controller policy, 2G SIM/network, offline clock, camera model and validation, AP/client coexistence, DTMF compatibility and solar-cell calibration. Keep multi-zone automation, satellite rainfall, extra sensors and full agronomic interventions outside the current MVP.

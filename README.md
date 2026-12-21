@@ -1,6 +1,17 @@
-# Vayumitra
+# VayuMitra — Farm-Scale Water Intelligence
 
-An offline-first farm decision twin for the Arduino UNO Q. See [TASK.md](TASK.md) for the active implementation roadmap and [PROJECT_PLAN.md](PROJECT_PLAN.md) for the detailed design.
+VayuMitra is an offline-first farm water intelligence system for Arduino UNO Q, designed to optimize irrigation scheduling, monitor water consumption and detect abnormal flow. The existing digital twin supports predictions, water-deficit estimation and irrigation scenario analysis. See [TASK.md](TASK.md) for the active roadmap and [PROJECT_PLAN.md](PROJECT_PLAN.md) for the design.
+
+## Current scope and status
+
+We are building a single irrigation zone with shallow and deep soil moisture readings, BME280 temperature/humidity/pressure, a raindrop-triggered ultrasonic bottle rain gauge, relative sunlight measurement from a solar cell, webcam, flow sensor, pump, two relay channels (pump and ultrasonic power), SIM800L, OLED and buzzer.
+
+- Connected farms: local web dashboard and live weather/ET forecasts where available.
+- Farms without Wi-Fi: SMS and call notifications with compatible 2G coverage; optional GPRS sync if supported.
+- Fully offline: local sensor-based water balance and estimated ET, scheduling, OLED and buzzer; no remote delivery without a network.
+- Solar cell is a measurement input, not a power source. Ultrasonic sensor is dedicated to the rain gauge, not water tank level. No anemometer is planned.
+
+**Implemented:** UNO Q deployment, Bridge, React/FastAPI, SQLite, mock readings, weather providers and existing tomato digital twin. **Planned:** new hardware data contract, layer-aware twin and local ET fallback, predictive scheduling, flow anomaly detection and water reporting, GSM/local alerts, physical integration and baseline evaluation. The setup and API descriptions below document the existing working software; they are not claims that the planned features have been implemented.
 
 ## Local development
 
@@ -24,7 +35,7 @@ npm.cmd --prefix frontend run dev
 
 Open `http://localhost:5173` for the React development UI. Vite proxies `/api` to port 8000. The local API reports its actual runtime status, and Bridge readings are unavailable in local mode.
 
-To test the production layout on the PC, run `npm.cmd --prefix frontend run build`, restart the local API if it was launched before the build, and open `http://127.0.0.1:8000`. FastAPI serves the generated `python/static` files and API on the same origin, allowing the phone to use a single URL once Stage 2 is complete. The production frontend has no external runtime dependencies.
+To test the production layout on the PC, run `npm.cmd --prefix frontend run build`, restart the local API if it was launched before the build, and open `http://127.0.0.1:8000`. FastAPI serves the generated `python/static` files and API on the same origin, allowing the phone to use a single URL (verified on local Wi-Fi). The production frontend has no external runtime dependencies.
 
 | Endpoint | Response |
 | --- | --- |
@@ -40,13 +51,13 @@ To test the production layout on the PC, run `npm.cmd --prefix frontend run buil
 | `GET /api/twin` | Tomato root-zone water balance, risk timeline and sensitivity cases for each provider |
 | `GET /docs` | Interactive API documentation |
 
-## Plot configuration and simulated readings
+## Existing plot configuration and simulated readings (to be revised in Stage 6)
 
 Stage 3 stores data in SQLite at `data/vayumitra.sqlite3` relative to the application root. The database is created and migrated automatically on startup. On the UNO Q this directory persists in the board's app folder through normal deployments and restarts. The `VAYUMITRA_DB_PATH` environment variable can select a separate local database for testing.
 
 Use the dashboard to edit the plot, soil water parameters, crop and growth stage, irrigation capacity and water, labour and budget constraints. The default tomato/loam configuration is illustrative and can be edited. Plot coordinates are optional until the weather integration is configured. Soil moisture thresholds must be ordered from wilting point through field capacity to saturation.
 
-The simulator generates seven observations per sample every ten seconds. Choose normal, dry, hot or heavy-rain conditions, set the random seed, or pause generation. The seed and sequence produce reproducible readings for the same plot and scenario. Each sample records a UTC timestamp, plot ID, source, scenario, sequence and interval; each observation contains sensor ID, value, unit and quality. The Stage 5 raindrop sensor signal is wet/dry (`rain_detected`, 0 or 1). Quantitative rain amounts come from weather forecasts; earlier mock rainfall-depth observations remain in the database as legacy data. All observations are labelled as mock data.
+The simulator generates seven observations per sample every ten seconds. Choose normal, dry, hot or heavy-rain conditions, set the random seed, or pause generation. The seed and sequence produce reproducible readings for the same plot and scenario. Each sample records a UTC timestamp, plot ID, source, scenario, sequence and interval; each observation contains sensor ID, value, unit and quality. The Stage 5 raindrop sensor signal is wet/dry (`rain_detected`, 0 or 1). In the existing implementation quantitative rain amounts come from weather forecasts; earlier mock rainfall-depth observations remain in the database as legacy data. The revised model will ingest observed rainfall from the ultrasonic bottle gauge, maintain separate shallow/deep observations, and add sunlight, flow and pump state. Legacy soil-temperature readings and resource fields remain historical/compatibility data. All observations are labelled as mock data.
 
 ## Weather providers and offline forecast cache
 
@@ -76,11 +87,11 @@ SQLite schema version 2 adds a `weather_cache` table and preserves existing samp
 
 Google hourly values are purged after one hour in accordance with the [Google Maps Platform Weather API terms](https://cloud.google.com/maps-platform/terms/maps-service-terms#22-weather-api). Open-Meteo's last successful forecast remains available offline and is labelled cached when stale, or expired when all forecast hours have passed. The UI shows when data is unavailable for a new location. Both sources are attributed, and either provider can fail independently.
 
-## Digital twin: tomato
+## Existing digital twin: tomato
 
 The Stage 5 engine supports tomato. FAO estimates 400–800 mm of seasonal crop water demand, with a representative depletion fraction of 0.40 and crop coefficients 0.60 (initial), 1.15 (mid-season) and 0.70–0.90 (end of season). The stage-only configuration uses midpoint coefficients 0.875 for development and 0.975 for late season (midway to an end coefficient of 0.80); the actual root depth is the configurable plot value. These are indicative assumptions, not field-calibrated cultivar values. [FAO crop needs](https://www.fao.org/4/s2022e/s2022e02.htm), [FAO-56 crop coefficients](https://www.fao.org/4/x0490e/x0490e0b.htm), [FAO-56 soil stress](https://www.fao.org/4/x0490e/x0490e0e.htm).
 
-Both provider runs start from the same average of the two most recent soil moisture readings. Their forecasts use a common overlapping hourly IST grid; the model starts at the next hour and assumes the observed state holds until then. Temperature is interpolated at interval midpoints and reported preceding-hour precipitation is distributed according to time overlap. A shared Hargreaves reference ET calculation uses the nearest 24-hour temperature window and FAO extraterrestrial radiation, with daytime allocation. Crop demand is `ET₀ × Kc`, and water balance includes rain, zero planned irrigation in the baseline, stress-limited actual ET, runoff above saturation and assumed hourly drainage of 8% of water above field capacity. One mm over one square metre equals one litre. [FAO-56 reference ET](https://www.fao.org/4/X0490e/x0490e07.htm).
+The currently implemented provider runs start from the same average of the two most recent soil moisture readings. The planned model revision will replace this with a layer-aware shallow/deep estimate, use measured rainfall and actual delivered irrigation, and provide a locally estimated ET fallback when no valid forecast is available. Their forecasts use a common overlapping hourly IST grid; the model starts at the next hour and assumes the observed state holds until then. Temperature is interpolated at interval midpoints and reported preceding-hour precipitation is distributed according to time overlap. A shared Hargreaves reference ET calculation uses the nearest 24-hour temperature window and FAO extraterrestrial radiation, with daytime allocation. Crop demand is `ET₀ × Kc`, and water balance includes rain, zero planned irrigation in the baseline, stress-limited actual ET, runoff above saturation and assumed hourly drainage of 8% of water above field capacity. One mm over one square metre equals one litre. [FAO-56 reference ET](https://www.fao.org/4/X0490e/x0490e07.htm).
 
 Risk screening uses the FAO depletion fraction, heat thresholds of 32°C and 35°C (particularly relevant to flowering), and heuristic moderate/high waterlogging thresholds at 50%/80% of storage between field capacity and saturation. Dry/hot and wet/cool sensitivity cases vary rain by 50%, ET by 20%, and temperature by 2°C, with a wider range for older forecasts. These are sensitivity bounds; calibrated event probabilities require field evaluation. [Tomato heat stress](https://www.ontario.ca/page/extreme-temperature-effects-tomato-and-pepper-crops).
 
@@ -152,10 +163,6 @@ Connect the phone and UNO Q to the same Wi-Fi network, or connect the UNO Q to t
 .\.cache\platform-tools\adb.exe shell ip -4 -brief addr show wlan0
 ```
 
-Open `http://<board-ip>:8000` in the phone's browser. The current verified board address is `http://192.168.1.9:8000`. If the board changes networks or reconnects, check its address again. The dashboard and API run on the UNO Q, which needs power and a local network connection to serve the phone. The PC can be disconnected.
+Open `http://<board-ip>:8000` in the phone's browser. The current verified board address is `http://192.168.1.9:8000`. If the board changes networks or reconnects, check its address again. The dashboard and API run on the UNO Q, which needs power and a reachable local network connection to serve the phone. The PC can be disconnected. Under the new plan, farmers without Wi-Fi will instead receive SMS/call notifications if compatible 2G coverage is available; without any network they will use the OLED/buzzer. Those interfaces are planned, not implemented yet.
 
 See the official [Android Platform-Tools download](https://developer.android.com/tools/releases/platform-tools), [App CLI guide](https://docs.arduino.cc/software/app-lab/cli/cli) and [Bridge API reference](https://docs.arduino.cc/software/app-lab/bridge/bridge-api).
-
-
-
-

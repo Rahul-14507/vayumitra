@@ -1,306 +1,138 @@
-# Climate-Resilient Farm Decision Twin: Project Plan
+# VayuMitra — Farm-Scale Water Intelligence
 
-Use [TASK.md](TASK.md) for the current implementation order, milestone status and deployment conventions. The sections below retain the original project research and design details.
+**Product:** Predictive Irrigation and Leak-Aware Scheduling
+**Target:** Arduino UNO Q (4 GB), Qualcomm Linux MPU + STM32 MCU
+**Prototype:** One configurable irrigation zone, two soil depths, locally hosted application, validated simulation and physical tabletop rig.
+**Indicative hardware cost target:** ₹2,500–₹7,000; actual bill of materials to be confirmed.
 
-**Problem statement:** Agriculture PS-05, Climate-Resilient Farm Decision Twin for Heat, Drought and Heavy Rain
-**Hardware:** Arduino UNO Q (4 GB), Linux MPU (Qualcomm QRB2210) + STM32U585 MCU
-**Core idea:** an **offline-first** plot-level digital twin that runs on the board in the field, is corrected by real sensor readings, and syncs weather data whenever connectivity is available.
+[TASK.md](TASK.md) is the implementation tracker. [README.md](README.md) documents setup and the current working software. The plan builds on the existing verified deployment, weather integration and digital twin.
 
----
+## 1. Objective and deliverables
 
-## 1. What we are building
+Build an offline-first irrigation decision system that determines **when, where and how much to irrigate**, combining soil-moisture readings, crop stage, weather/ET, rainfall and irrigation system condition. The digital twin is the supporting predictive and simulation engine, not the product's entire purpose.
 
-A device that sits in a plot and does four things:
-
-1. **Senses** soil moisture, soil temperature, air conditions and rain presence.
-2. **Simulates** the plot (soil water balance, heat and water stress) forward over the forecast horizon, with uncertainty.
-3. **Compares actions** (irrigate now vs later, mulch, drain, shift field operations) under limited water, labour and budget.
-4. **Explains** the ranking: assumptions, confidence, trade-offs, and how stale the weather data is.
-
-It works with no internet. Internet is used only to refresh forecasts and satellite rainfall when available.
-
-### Why this fits the statement
-
-| Statement requirement | How we cover it |
+| Product requirement | VayuMitra approach |
 |---|---|
-| Plot-level twin from weather, soil, crop stage, water, operations | Water-balance + stress model, one crop, per-plot config |
-| Heat, water-stress, waterlogging risk over a horizon | Risk timeline from ensemble forecast |
-| Simulate irrigation timing, drainage, mulching, operations | Action simulator on top of the same model |
-| Rank under water, labour, budget, forecast uncertainty | Constraint-based ranker (see section 6) |
-| Explain assumptions and confidence | Explanation layer + ensemble spread |
-| Baseline comparison, error, lead time, sensitivity | Evaluation plan (section 9) |
-| Physical sensors optional | Our extra: sensors correct the model |
+| Sensor fusion, missing/drifting readings | Two-depth moisture, BME280, rainfall and flow observations; quality flags, calibration, fallback and state correction |
+| Root-zone water deficit and short-term demand | Layer-aware soil-water balance, crop-stage Kc and ET estimate |
+| Optimize timing and allocation under limited water/pump availability | Single-zone scheduling with water budget, calibrated flow, pump constraints and scenario comparison; multi-zone allocation is future scope |
+| Detect leaks, blocked emitters and sensor faults | Expected-vs-observed flow, command state and persistence checks; classify suspected anomalies, not guaranteed fault localization |
+| Offline-first alerts and explanations | Local OLED/buzzer, GSM SMS/calls where coverage exists, web dashboard on local network |
+| Decision-support application | Sensor/mock ingestion, field/zone view, irrigation recommendations/schedule, anomaly alerts and water-use report |
+| Evaluation | Fixed moisture threshold and calendar scheduling baselines; water use, stress/yield proxy, schedule accuracy, anomaly precision/recall, missing/noisy data robustness |
 
----
+## 2. Scope and decisions
 
-## 2. Scope decisions (to keep it finishable)
+- One irrigation zone with shallow and deep probes in the same soil profile, not two zones.
+- Reuse tomato and Wadule, Maharashtra as existing illustrative crop/location defaults until final pilot parameters are selected.
+- Physics-based predictive model; no mandatory ML for scheduling. Webcam-assisted crop-stage estimation is a candidate feature, with manual crop-stage entry as fallback; final webcam workflow is not yet confirmed.
+- No cloud dependency for local sensing, state updates, scheduling or pump safety. Full dashboard runs on UNO Q Linux.
+- Software/mock workflow first; integrate hardware after the software is functional, followed by physical validation.
+- No separate soil temperature probe, wind sensor or tank-level ultrasonic sensor in the current hardware scope. Solar cell is an intensity sensor only, not a power source.
 
-- **One crop** (pick one: rice or tomato). Defensible agronomy beats broad coverage.
-- **One plot** modelled, but code takes plot config so more can be added.
-- **Water-balance model, not a full crop simulator.** Soil water bucket + stress coefficient + simple stage logic.
-- **ML only where it earns its place** (bias-correcting forecast, optional). The core is physics-style modelling.
-- Everything user-facing runs on the board.
+## 3. Hardware and measurement contract
 
----
+| Component | Role |
+|---|---|
+| BME280 | Air temperature (°C), relative humidity (%), atmospheric pressure (hPa) |
+| Soil moisture sensor ×2 | Shallow and deep moisture in one zone; record probe depth, raw value and calibrated volumetric moisture |
+| Raindrop sensor | Detect rain/wetness and trigger the rain gauge |
+| Ultrasonic sensor | Measure water-surface distance in the rain collection bottle only |
+| Relay channel 1 | Pump power switching |
+| Relay channel 2 | Ultrasonic sensor power switching for rain gauge sampling |
+| Solar cell | Calibrated relative solar intensity proxy; not powering the device |
+| Webcam | Crop observation; potential crop-stage estimation |
+| Arduino UNO Q | STM32 acquisition/control and Linux storage/model/application |
+| SIM800L | SMS, voice calls and optional GPRS on compatible 2G network |
+| Flow sensor | Flow rate (L/min) and delivered water (L), anomaly input |
+| Pump | Irrigate the single zone |
+| Buzzer | Local anomaly/status alert |
+| 1.3-inch OLED | Local readings, recommendations and alerts |
+| Breadboard and jumper wires | Prototype interconnects |
 
-## 3. System architecture
+Confirm sensor/module variants, pins, logic levels, ADC input conditioning, I2C addresses, flow pulse capture, UART modem interface and relay ratings before wiring. Use an appropriate regulated supply for each load; SIM800L needs a supply capable of transmit bursts. Do not drive pump, relay coils or solar-cell voltage directly from unprotected MCU pins. Verify relay defaults, flyback protection where applicable, common grounding and pump power isolation. No final wiring or power design is assumed. Provide a suitable external supply; no solar power claim.
 
-```
-                 (when online only)
-   Google Weather API        Satellite rainfall (observed)
-          \                     /
-           v                   v
-      +-----------------------------+
-      |   Sync service (Linux)      |  fetch -> validate -> cache in SQLite
-      +-----------------------------+
-                    |
-+-------------------v------------------------------------+
-|  LINUX SIDE (QRB2210, Debian)                          |
-|  - SQLite (readings, forecasts, satellite, runs)       |
-|  - Twin engine (water balance, stress, ensemble)       |
-|  - State correction from sensor data                   |
-|  - Action simulator + constraint ranker                |
-|  - Explanation + report generator                      |
-|  - Web app (API + PWA), served locally                 |
-+-------------------^------------------------------------+
-                    | Bridge (RPC)
-+-------------------v------------------------------------+
-|  STM32 SIDE (real-time)                                |
-|  - Fixed-rate sensor sampling                          |
-|  - Raindrop sensor wet/dry detection                   |
-|  - Sanity checks, buffering                            |
-|  - Keeps logging even if Linux is down                 |
-+-------------------^------------------------------------+
-                    |
-   Soil moisture, soil temp, BME280, raindrop sensor, (wind, light)
+### Rain gauge
 
-   Farmer's phone (mobile hotspot) <-- HTTP over hotspot --> web app on the board
-   The same hotspot also gives the board internet for weather sync
-```
+1. Raindrop sensor detects wetness and starts a sampling session.
+2. Relay channel 2 powers the ultrasonic module for each measurement; allow stabilization and collect filtered readings.
+3. Measure distance to the water surface from the top of the cut bottle every 5–10 minutes while rain/wetness persists; deactivate the module between measurements. The interval is configurable.
+4. Convert distance change to collected volume using the calibrated container geometry, then rainfall depth in mm using the collection opening area. For a straight cylindrical container with same catchment and storage area, depth change equals rainfall depth.
+5. Record observed rainfall increments, timestamps and quality; do not count existing water repeatedly. Detect overflow, blind-zone readings, unexpected negative changes and drainage/reset events. Wetness alone is not rainfall quantity; define a dry/stop timeout and capture a final reading if feasible.
+6. Feed measured rainfall to the current/past water balance and forecast rainfall to future scenarios without double counting.
 
-### Why both chips (the argument for the judges)
+Calibration: compare known poured volumes and independent measured depth; test splash, condensation, wet sensor persistence, container shape and gauge reset. If gauge is unavailable, label rainfall estimates/unknowns rather than inventing zero rainfall.
 
-- **STM32:** hard-timed sampling and rain wet/dry detection. Buffered observations continue during Linux reboot, update or load within the implemented retention capacity.
-- **Linux:** database, simulation, ensemble runs, web interface, sync.
-- Demo this live: stop the Linux app, show the STM32 still logging, restart Linux, show data backfilled.
-- Be honest in the pitch: a Raspberry Pi + microcontroller could also do this. Our claim is one board, less wiring, and control/logging that survives the AI side failing.
-
----
-
-## 4. Hardware
-
-### 4.1 Core
-- Arduino UNO Q (4 GB variant)
-- Powered USB-C hub (needed for USB devices and power at the same time)
-- Weatherproof enclosure, cable glands
-
-### 4.2 Sensors
-
-| Sensor | Purpose | Notes |
-|---|---|---|
-| Capacitive soil moisture, 2 depths | Ground truth for the water balance | Not the resistive type (corrodes). Needs per-soil calibration. |
-| DS18B20 (waterproof) soil temperature | Root-zone temperature, heat stress | 1-Wire, cheap |
-| BME280 | Air temp, humidity, pressure | Falling pressure gives an offline storm cue |
-| Raindrop sensor | Rain presence and onset | Wet/dry indication; rainfall depth comes from weather forecasts or external observations. |
-| Anemometer (optional) | Wind, evapotranspiration | Add if time allows |
-| Light sensor (optional) | Rough proxy for solar radiation | Only a proxy |
-
-Before wiring: check the UNO Q's logic levels (3.3 V) and ADC resolution/reference, and confirm the Qwiic/I2C options for the BME280.
-
-### 4.3 Power
-- Field power is likely solar + battery via the VIN input (7-24 V) or USB-C 5 V.
-- **Measure real draw** (Linux + Wi-Fi + sensors) before sizing the panel and battery. Do not assume.
-- Lower-power options to test: Wi-Fi off between syncs, reduced CPU frequency.
-
----
-
-## 5. Data sources
-
-| Source | Used for | Notes |
-|---|---|---|
-| **Google Maps Platform Weather API** | Forecast: hourly up to 240 h, daily up to 10 days; current conditions; 24 h hourly history | Call from our own server code, keep the key off the client. Hourly results are paged (24 h per page by default), so set `pageSize` and follow `nextPageToken`. A no-cost demo key exists for prototyping with daily quota limits. |
-| **Open-Meteo** | Hourly forecast, including reference evapotranspiration and solar radiation | Used alongside Google for comparison, with independent SQLite caching. |
-| **Satellite rainfall** (candidate: NASA GPM IMERG) | Observed rainfall since last sync, to correct the soil water balance | Observation, not forecast. Confirm latency, resolution, access (likely needs a NASA Earthdata login) and India coverage before committing. IMD products are an alternative to check. |
-| **Local sensors** | Ground truth | Highest trust for the plot itself |
-| **Public soil / crop parameters** | Field capacity, wilting point, Kc by stage, stress thresholds | Use published FAO-56 style values, cite them in the report |
-
-Google Maps Weather and Open-Meteo are both integrated as independent forecast providers for comparison. The primary provider will be selected after evaluation.
-
-Reality check on "real time": nothing is live in the field. Every external value is stored with a **fetched-at timestamp**, and the UI always shows data age.
-
----
-
-## 6. The twin
-
-### 6.1 State
-Per plot: root-zone soil water (mm), crop stage, soil temperature, accumulated stress, plus config (soil type, root depth, crop, area, irrigation capacity).
-
-### 6.2 Daily/hourly model
-- **Reference evapotranspiration** uses the shared FAO-56 Hargreaves method for both providers in Stage 5, enabling direct forecast comparison. Penman-Monteith can be evaluated when the necessary inputs are available for both.
-- **Crop ET** = reference ET x crop coefficient (by stage).
-- **Water balance:** soil water(t+1) = soil water(t) + rain + irrigation - crop ET - runoff - drainage.
-- **Water stress coefficient** from available water vs threshold.
-- **Heat stress** from temperature thresholds by stage (for example flowering sensitivity).
-- **Waterlogging risk** screens storage between field capacity and saturation, with an assumed drainage rate. Field calibration and persistence thresholds can be refined during sensor evaluation.
-
-### 6.3 Uncertainty
-- Initial Stage 5 sensitivity cases perturb rainfall, ET and temperature, with wider ranges as forecast age increases. They return an hourly risk timeline and bounds. Calibrated probabilistic ensembles remain a later evaluation task.
-
-### 6.4 Sensor correction (the key feature)
-- Each time soil moisture is measured, compare with the model state and **nudge** the state toward the measurement (start with a simple gain-based update; upgrade to an ensemble Kalman-style update if time allows).
-- Log the innovation (measurement minus model) as a quality metric.
-- External rainfall observations, if available, can support replay over an offline gap. The raindrop sensor indicates rain occurrence; forecasts supply quantitative rainfall in the initial model.
-
-### 6.5 Action simulator
-Actions to compare, each run through the same model and ensemble:
-- No action (baseline)
-- Irrigate now / delay / split
-- Drainage priority (when waterlogging risk)
-- Mulching (reduces evaporation, parameterised)
-- Shift field operations (spraying, harvest, weeding) away from risk windows
-
-### 6.6 Ranker
-- Inputs: water available, labour hours, budget, forecast uncertainty, risk tolerance.
-- Score = expected stress reduction minus cost/penalties, with constraint checks.
-- Show best action, runner-up, what changes the ranking (sensitivity), and a confidence statement.
-
-### 6.7 Explanation layer
-Template-driven text first (reliable), for example: "Irrigating tonight beats waiting because heat stress at flowering is likely (68% of runs) and rain is not expected before Friday (forecast fetched 14 h ago)." An LLM is optional and not needed.
-
----
-
-## 7. Connectivity design
-
-### 7.1 Prototype decision
-The UNO Q joins the **farmer's mobile hotspot**. That one link gives the board internet access (for weather and satellite sync) and lets the phone reach the **web application hosted entirely on the board** over plain HTTP. No cloud server, no public address.
+## 4. Architecture
 
 ```
- Farmer's phone (hotspot ON)
-   |  \-- phone browser --> http://<board-ip>:<port>   (dashboard on the board)
-   |
-   +-- shares mobile data --> UNO Q --> Google Weather API / satellite rainfall
-                               (hosts the app, stores everything locally)
+ BME280 | shallow/deep probes | solar cell | rain detector
+ ultrasonic rain gauge | flow sensor | SIM800L | OLED/buzzer
+ pump relay | gauge-power relay
+                  |
+         STM32 real-time I/O
+   sampling, pulse counting, rain sessions,
+   buffering, relay fail-safe and local protection
+                  |
+           Arduino Bridge (RPC)
+                  |
+         UNO Q Linux / Debian
+   SQLite + weather sync + sensor quality
+   digital twin / ET / deficit / scheduling
+   flow anomaly analysis + alerts + water reports
+   FastAPI + React local dashboard
+                  |
+    Wi-Fi/LAN or phone hotspot (if available)
+    GSM via modem (SMS/calls, optional GPRS)
+    Webcam via suitable board interface
 ```
 
-### 7.2 What the board has
-- Wi-Fi 5 dual-band and Bluetooth 5.1, onboard antennas.
-- USB-C host/device (USB devices need the powered hub).
-- No cellular and no LoRa onboard.
+The MCU/Linux division is proposed; confirm modem and display control integration before implementation. Keep relay control and sampling responsive across app/network interruptions. Preserve the verified Bridge heartbeat and LED indication. Store timestamps, unit, source, quality, calibration and sequence IDs. Separate mock and physical data, never silently substitute simulation for a failed real sensor. Use persistent SQLite with migrations preserving existing history.
 
-### 7.3 Why host on the board
-- Works when the phone has no mobile data, as long as the hotspot is on: the dashboard, twin and cached forecast still work.
-- The board sits behind the phone's NAT, so a cloud-hosted app could not call it. It would need polling or a persistent outbound connection, plus a server to run.
-- Fewer moving parts to fail during a demo.
+## 5. Connectivity and farmer experience
 
-### 7.4 Behaviour requirements
-1. **Auto-reconnect:** save the hotspot as a known network; rejoin automatically and retry quietly when it is absent.
-2. **Never block on the network:** the STM32 keeps sampling, and Linux keeps logging and simulating whether or not the hotspot is present.
-3. **Finding the board:** hotspots hand out changing IPs, and `.local` names often fail in Android browsers. Show the IP on the LED matrix, expose it in a small status endpoint, and try a reserved IP if the phone allows it.
-4. **Sync:** run only when the hotspot is up and an internet check passes. Fetch forecast (paged), history and satellite rain; validate; store with a fetched-at timestamp. A failed fetch never overwrites good cached data.
-5. **Data age:** the UI and ranker always show forecast age; older forecasts widen uncertainty.
-6. **Security (prototype level):** HTTP is acceptable on a private hotspot. Require a simple token for any endpoint that changes settings. The Google API key stays on the board, never sent to the browser.
-7. **Time:** keep correct time without internet (RTC module, or time pushed from the phone) because every reading and forecast is timestamped.
-
-### 7.5 Things to test early
-- Phone hotspot behaviour: auto-off when no device is connected, 2.4 GHz vs 5 GHz default, and **client isolation** (some hotspots block devices from seeing each other).
-- Reconnect after hotspot off/on and after board reboot.
-- Browser access from the phones you will demo with (Android and iOS).
-- Board and phone distance range in a real field.
-- Power draw with Wi-Fi active.
-
-### 7.6 Future work (not in the prototype)
-- Board-hosted **access point** so no phone hotspot is needed (untested on the UNO Q; also check AP + client at the same time).
-- **4G USB dongle** through the powered hub for fixed installations.
-- **LoRa or SMS** gateway for short alerts.
-- **BLE** for small status messages.
-
----
-
-## 8. Software modules
-
-| Module | Runs on | Notes |
+| Mode | Weather/ET | Interaction and alerts |
 |---|---|---|
-| `sampler` | STM32 | Timers, interrupts, buffering, plausibility checks |
-| `bridge` | Both | RPC for readings and commands; resend on reconnect |
-| `store` | Linux | SQLite schema: readings, forecasts, satellite, state, runs, config |
-| `sync` | Linux | Weather API + satellite fetchers, retry/backoff, cache |
-| `twin` | Linux | Water balance, stress, stage logic |
-| `ensemble` | Linux | Perturbation + batch runs |
-| `assimilate` | Linux | Sensor correction |
-| `actions` | Linux | Scenario definitions and runner |
-| `ranker` | Linux | Constraints, scoring, sensitivity |
-| `explain` | Linux | Text generation from results |
-| `api` + `web` | Linux | Local API and PWA (timeline chart, scenario compare, report) |
-| `eval` | Laptop/Linux | Backtests and baseline comparison |
+| Wi-Fi / connected commercial farm | Live provider forecast and reference ET where available; local measurements correct model | Full dashboard over reachable LAN, local alerts; optional SMS/calls |
+| No Wi-Fi, compatible 2G mobile data | Attempt periodic compact weather sync via SIM800L GPRS, if networking/API transport and carrier support are validated; otherwise local/cached estimates | SMS status/alerts and call notification; local display and buzzer |
+| 2G voice/SMS only | Valid cached forecast or local ET and observed rainfall | SMS status/alerts, call notification, OLED/buzzer |
+| No network at all | Local computation, sensor observations and valid cache only | OLED/buzzer; queue alerts when useful, no remote delivery |
 
-Suggested stack: Python (FastAPI or Flask, NumPy, SQLite) on Linux; Arduino/Zephyr C++ on the STM32; a simple PWA front end.
+No Wi-Fi does not imply no cellular coverage. SIM800L is 2G-only; test the selected SIM/carrier, voice/SMS, data, authentication and HTTPS compatibility at the actual location. Do not promise calls/SMS with no cellular signal. Calls are initially notification only; spoken content or call-based command handling would need additional design and validation. Prefer basic SMS status/alerts first; any pump-control commands require authentication, anti-replay, local interlocks and explicit approval.
 
----
+The existing phone-hotspot/LAN dashboard path remains valid for connected users and pilot testing. A board-hosted AP is optional and unverified; without a local link a phone cannot reach the web app. Maintain local clock/timestamps without internet, avoid blocking on sync, preserve valid cache on failures, show connectivity/data age and respect provider retention restrictions. Keep secrets server-side.
 
-## 9. Evaluation (maps to the statement)
+## 6. ET, dual-depth digital twin and demand
 
-1. **Baseline:** weather-threshold alerts and a simple water-balance model without sensor correction.
-2. **Prediction error:** soil moisture predicted vs measured (MAE/RMSE), with and without sensor correction.
-3. **Rain forecast check:** compare forecast rain occurrence against the raindrop sensor; compare depths with external rainfall observations if available.
-4. **Warning lead time:** how many hours before a stress or waterlogging event the twin flags it, vs baseline.
-5. **Scenario sensitivity:** vary forecast error, water limit, budget; show how rankings change.
-6. **Decision quality:** on replayed historical periods, compare the outcome of following the ranked action vs baseline (in simulated stress-days avoided).
-7. **Offline test:** run with the network off for several days and show the degradation is graceful.
+- Reuse independent Google Weather and Open-Meteo forecast caches and the existing tomato water-balance engine. Compare providers on aligned valid times; select a primary after evaluation.
+- Connected mode: use valid reference ET forecasts (e.g. Open-Meteo ET0) or compute FAO Penman–Monteith if all required inputs/credible estimates exist. Current implemented comparison uses Hargreaves for both providers; connected ET changes are planned, not complete.
+- Offline mode: do **not** drop ET. Estimate daily ET0 with Hargreaves–Samani from observed daily min/max/mean temperature, date and latitude-derived extraterrestrial radiation. If insufficient history, use clearly labelled conservative estimates or last valid data, increasing uncertainty. No wind sensor required. Solar-cell signal remains a relative intensity proxy until calibrated; do not claim measured radiation or full Penman–Monteith accuracy. Validate offline ET against reference data.
+- Crop ET = ET0 × stage-specific Kc; retain cited FAO parameters (see README). Allow manual crop stage; camera output cannot override without validation.
+- Treat shallow and deep moisture as distinct observations; calibrate each and use representative layer thickness/root distribution when deriving root-zone storage. Current twin averages two probes; update this before claiming layer-aware estimation.
+- Water balance in mm: storage change = effective rain + applied irrigation − actual crop ET − runoff − drainage. Use flow-derived applied irrigation volume and zone area; 1 mm over 1 m² equals 1 L. Avoid double counting rainfall or irrigation. Estimate root-zone deficit, stress and near-term demand.
+- Correct state using quality-weighted observations, residual checks and bounded corrections; model-only fallback when one/both probes fail, with reduced confidence. Preserve model assumptions, source ages, uncertainty, predicted vs observed moisture.
+- Forecast horizon and sensitivity cases should adapt to available inputs; do not present local estimates as live forecasts or sensitivity bounds as calibrated probabilities.
 
-If there is not time for a long field logging period, use public historical weather plus soil data for backtests and use the physical rig for the live demo.
+Reference: [FAO-56 meteorological data and missing-input ET methods](https://www.fao.org/4/x0490e/x0490e07.htm), [crop coefficients](https://www.fao.org/4/x0490e/x0490e0b.htm), [soil water stress](https://www.fao.org/4/x0490e/x0490e0e.htm).
 
----
+## 7. Irrigation scheduling, control and leak awareness
 
-## 10. Phases
+Simulate no irrigation, irrigate now, delay and split irrigation under the same initial state and weather assumptions. Compare stress/deficit, water use, expected rain, drainage and uncertainty. Reject infeasible schedules using configured water allowance, pump capacity, permitted windows, maximum run time and minimum off time. Rank feasible schedules by crop-water protection and water efficiency; report recommended start, duration, target litres/mm, reason, uncertainty and next-best option.
 
-| Phase | Goal | Done when |
-|---|---|---|
-| 0. Setup | Board running, App Lab working, repo | Hello-world through Bridge (STM32 to Linux) |
-| 1. Sensing | Sensors wired and calibrated, STM32 sampling | Clean readings logged to SQLite |
-| 2. Core twin | Water balance + stress on synthetic weather | Matches hand calculations |
-| 3. Weather data | Google API sync and cache, satellite rain | Forecast stored, paged correctly, data age shown |
-| 4. Connectivity | Board joins the phone hotspot, serves the app, syncs weather | Phone opens the board-hosted UI over the hotspot; auto-reconnect works |
-| 5. Assimilation + ensemble | Sensor correction, uncertainty | Error drops vs uncorrected model |
-| 6. Actions + ranker | Scenarios, constraints, explanation | Ranked report for a test day |
-| 7. Evaluation | Backtests and baseline comparison | Metrics table and plots |
-| 8. Polish | UI, report export, offline demo | Rehearsed end-to-end demo |
+Flow monitoring: calibrate pulses per litre; learn/define expected flow per pump state, allow startup transients, flag persistent low/no flow, high flow and unexpected flow with pump off. Potential leak/blockage/pump/sensor faults are ambiguous with one flow meter and no line-pressure sensor; ambient BME280 pressure is not irrigation line pressure. Report suspected anomaly and severity, not exact localization. Track delivered vs planned volume and flag discrepancy. Fault detection depends on meter placement and faults affecting measured flow.
 
-Cut order if time runs short: optional sensors, EnKF upgrade, satellite rain, mulching and operation-shift actions.
+Use a mock pump/controller first. Validate relay fail-off on startup, maximum runtime, no-flow stop, manual emergency stop, stale command handling and restart behavior before real automatic actuation. Recommend/confirm mode can be demonstrated until interlocks are tested. Water availability is configured/estimated; no tank-level sensor.
 
----
+## 8. Software and UI
 
-## 11. Demo script (5 minutes)
+Reuse current FastAPI, SQLite, React/Vite, App Lab and USB ADB deployment. Extend existing models, simulator, storage, weather and twin modules without breaking historical records. Add separable scheduler, flow anomaly detector, pump command/acknowledgment, rainfall processing, connectivity/modem and alert/report services. Proposed API/UI features: single field zone with shallow/deep readings and twin state, ET/rain/deficit sources, irrigation schedule and explanation, actual vs planned litres, pump status, anomalies, data quality and connectivity, water-use history/report. Offline alerts remain useful without the web UI.
 
-1. Device in a pot or tray of soil with sensors, no internet.
-2. Phone connects to the board and opens the dashboard.
-3. Show the twin state, forecast age, and risk timeline.
-4. Pour water on the soil or wet the raindrop sensor; readings update and soil moisture corrects the model.
-5. Change constraints (less water, less labour): the ranking and explanation change.
-6. Kill the Linux app: STM32 keeps logging. Restart: data backfills.
-7. Show the baseline vs twin comparison chart.
+## 9. Validation and acceptance testing
 
----
+Replay identical initial state/weather/soil assumptions for predictive scheduler, fixed-moisture threshold and calendar-based irrigation (same crop protection constraint and water budget); distinguish measured results from simulation. Report total litres/mm, crop stress time or deficit proxy (not actual yield without data), schedule accuracy against defined reference, predicted moisture MAE/RMSE, anomaly precision/recall with labelled fault events and missing/noisy/drifting sensor robustness. Also test rain-gauge depth error, flow volume error, local-vs-reference ET, stale/missing forecasts, power/network loss, GSM availability, safe pump stop and restart, and storage recovery. Record assumptions and sample counts.
 
-## 12. Risks
+End-to-end acceptance test: verify connected forecasts and recommendations, two-depth readings and rainfall measurements, simulated/physical pump operation, delivered volume and injected flow anomalies, and alert delivery under 2G if available. Disable internet to verify local operation and estimated ET. Record baseline comparisons. Label mock versus hardware and unverified features clearly.
 
-| Risk | Impact | Mitigation |
-|---|---|---|
-| Phone hotspot quirks (auto-off, client isolation, changing IP) | Phone cannot reach the board | Test on demo phones early; show IP on LED matrix; USB tether as backup |
-| Board fails to rejoin hotspot | No sync or UI | Saved network + retry loop; keep sampling regardless |
-| Cannot get live satellite data reliably | Weaker rainfall-depth validation | Use provider forecasts, raindrop detection and soil moisture; log source status. |
-| Forecast API quota/key limits | Sync fails | Cache aggressively; one fetch per sync; backup demo dataset |
-| Sensor calibration drift | Bad corrections | Calibrate per soil, log innovations, flag outliers |
-| Agronomy parameters wrong | Judges question realism | One crop, cited parameters, state assumptions in the UI |
-| Power draw too high for solar | Field story weak | Measure early; duty-cycle Wi-Fi; state limits honestly |
-| Scope creep | Unfinished demo | Follow cut order in section 10 |
+## 10. Implementation and outstanding choices
 
----
-
-## 13. Open questions to settle before building
-
-1. Which crop, and which region/season for the demo?
-2. Hackathon length and team size and skills (hardware, web, modelling)?
-3. Connectivity: decided for the prototype (board joins farmer hotspot, app hosted on the board). Remaining: how the phone finds the board IP, and which phones to demo on.
-4. Do we need an RTC module, or will time be pushed from the phone?
-5. Is a satellite rainfall feed worth the integration time alongside weather forecasts and raindrop detection?
-6. Are we allowed to use the UNO Q if the statement implies a generic simulator? (Confirm with organisers if it matters for judging.)
+Follow TASK.md: retain completed deployment, storage, weather and core twin foundations; next adapt the data contract and simulator, then ET/dual-depth model, irrigation scheduler/control, anomaly and communication services, dashboard/reporting, physical integration, evaluation. Confirm final crop/location, actual sensor/relay/modem/pump variants, soil depths/layer parameters, bottle dimensions/catchment, flow meter placement, calibration, secure controller policy, 2G SIM/network, offline clock, webcam role and solar-cell calibration. Keep multi-zone automation, satellite rainfall, extra sensors and full agronomic interventions outside the current MVP.

@@ -119,10 +119,10 @@ class HardwareDiagnostics:
             metric("Pressure ADC", frame.bme_pressure if bme_ready else None, "counts"),
             metric("Humidity ADC", frame.bme_humidity if bme_ready else None, "counts"),
         )
-        add("bme280", "BME280", "SDA / SCL (A4 / A5)",
+        add("bme280", "BME280", "SDA (D20) / SCL (D21)",
             "detected" if bme_ready else "initializing" if bme_detected else "no_response", bme_metrics,
             "Chip ID 0x60 is checked; raw registers require factory compensation before use as weather measurements.")
-        add("oled", "OLED", "SDA / SCL (A4 / A5)", "signal" if frame and frame.oled_address else "no_response",
+        add("oled", "OLED", "SDA (D20) / SCL (D21)", "signal" if frame and frame.oled_address else "no_response",
             (metric("I²C address", hex(frame.oled_address) if frame and frame.oled_address else None, ""),),
             "Address acknowledgement only; display controller and pixels are not verified.")
         add("sim800l", "SIM800L modem", "D0 (RX), D1 (TX)",

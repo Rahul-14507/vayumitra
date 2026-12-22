@@ -137,7 +137,7 @@ void begin() {
   pinMode(PUMP_RELAY_PIN, INPUT);
   pinMode(GAUGE_RELAY_PIN, INPUT);
   pinMode(BUZZER_PIN, INPUT);
-  Wire.begin();
+  Wire.begin();  // UNO Q I2C2: dedicated SDA (D20) and SCL (D21) header pins.
   Serial1.begin(MODEM_BAUD);
 }
 

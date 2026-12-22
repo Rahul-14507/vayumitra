@@ -41,7 +41,7 @@ Build an offline-first irrigation decision system that determines **when, where 
 | Relay channel 1 | Pump power switching |
 | Relay channel 2 | Ultrasonic sensor power switching for rain gauge sampling |
 | Solar cell | Calibrated relative solar intensity proxy; not powering the device |
-| Webcam | Daily crop snapshot for stage estimation, visual stress screening and monitoring |
+| Webcam | Several daily crop snapshots for stage estimation, visual stress screening and monitoring |
 | Arduino UNO Q | STM32 acquisition/control and Linux storage/model/application |
 | SIM800L | SMS, voice calls and optional GPRS on compatible 2G network |
 | Flow sensor | Flow rate (L/min) and delivered water (L), anomaly input |
@@ -161,7 +161,7 @@ The STM32 owns physical outputs and time-critical sensing. Linux owns the predic
 | Digital twin | Linux | Layer moisture, rain, irrigation, ET, crop stage | Root-zone deficit, future state and stress |
 | Scheduler | Linux | Twin state, policy and water/pump constraints | Ranked feasible schedules and explanations |
 | Anomaly service | Linux | Flow history, pump state, baseline | Suspected fault, evidence and severity |
-| Camera/vision | Linux | One crop image daily | Growth stage, visible stress flags, crop history |
+| Camera/vision | Linux | Several crop images daily | Growth stage, visible stress flags, crop history |
 | Reports/alerts | Linux | Schedules, anomalies, water use | Reports, messages and notification requests |
 | Web application | Linux | Persisted/latest data, authorized user actions | Dashboard, control, configuration, reporting |
 
@@ -178,7 +178,7 @@ Intended interfaces: BME280 and OLED via I2C (verify addresses), conditioned ana
 | Pump safety | Continuous nonblocking MCU loop |
 | Twin and schedule | Every 5 minutes or a material event (rain, irrigation, fault, crop-stage update) |
 | Weather sync | Every 30–60 minutes when transport available; respect provider limits |
-| Webcam | One image per day at consistent local daylight time |
+| Webcam | Several images per day at configurable local daylight times, initially three |
 | OLED/buzzer | State/event-driven with periodic status refresh |
 
 Configurable intervals; use actual elapsed times and account for gaps.
@@ -278,12 +278,13 @@ Maintain local time, nonblocking weather sync, valid cache, provider retention r
 ## 6. ET, dual-depth digital twin and demand
 
 - Reuse independent Google Weather and Open-Meteo forecast caches and the existing tomato water-balance engine. Compare providers on aligned valid times; select a primary after evaluation.
-- Connected mode: use valid reference ET forecasts (e.g. Open-Meteo ET0) or compute FAO Penman–Monteith if all required inputs/credible estimates exist. Current implemented comparison uses Hargreaves for both providers; connected ET changes are planned, not complete.
-- Offline mode: do **not** drop ET. Estimate daily ET0 with Hargreaves–Samani from observed daily min/max/mean temperature, date and latitude-derived extraterrestrial radiation. If insufficient history, use clearly labelled conservative estimates or last valid data, increasing uncertainty. No wind sensor required. Solar-cell signal remains a relative intensity proxy until calibrated; do not claim measured radiation or full Penman–Monteith accuracy. Validate offline ET against reference data.
+- Connected mode: use valid provider reference ET forecasts (e.g. Open-Meteo ET0) or compute Hargreaves–Samani from forecast temperature. The common time grid apportions preceding-hour rain and provider ET amounts by interval overlap.
+- Offline mode: estimate daily ET0 from the rolling local temperature history using Hargreaves–Samani. With at least 18 hourly temperature, humidity and pressure observations, also estimate FAO Penman–Monteith using inland temperature-range radiation and assumed 2 m/s wind. Hargreaves remains the fallback. Incomplete history increases uncertainty; the relative solar profile shapes hourly allocation when sufficient history is available. If no usable temperature history exists, the illustrative fallback is 4 mm/day. Future rainfall is unknown and zero rainfall is assumed for the local 24-hour estimate. Reference and field validation remain pending. [Open-Meteo reference ET](https://open-meteo.com/en/docs).
 - Crop ET = ET0 × stage-specific Kc; retain cited FAO parameters (see README). Allow manual crop stage; camera output cannot override without validation.
-- Treat shallow and deep moisture as distinct observations; calibrate each and use representative layer thickness/root distribution when deriving root-zone storage. Current twin averages two probes; update this before claiming layer-aware estimation.
+- Treat shallow and deep moisture as distinct observations; use representative layer thickness/root distribution when deriving root-zone storage. Stage 7's linked soil layers presently share the configured soil properties. Sensor calibration and physical ingestion remain Stage 12.
 - Water balance in mm: storage change = effective rain + applied irrigation − actual crop ET − runoff − drainage. Use flow-derived applied irrigation volume and zone area; 1 mm over 1 m² equals 1 L. Avoid double counting rainfall or irrigation. Estimate root-zone deficit, stress and near-term demand.
-- Correct state using quality-weighted observations, residual checks and bounded corrections; model-only fallback when one/both probes fail, with reduced confidence. Preserve model assumptions, source ages, uncertainty, predicted vs observed moisture.
+- Correct state by replaying at most two hours from the oldest usable moisture anchor for the current run, incorporating measured gauge increments and metered pump-on irrigation once. Apply bounded 75% corrections to quality-checked observations, reduced to 25% for unexplained residuals above eight VWC percentage points. A missing layer can use the other probe as initialization or evolve from the preceding model state; no usable moisture anchor leaves demand unavailable. Preserve model assumptions, source ages, uncertainty, predicted vs observed moisture.
+- Distinguish potential crop ET from the net irrigation allowance. The latter is an ideal two-layer budget maintaining the readily available water threshold, accounting for rainfall and potential ET. It estimates required net litres for the next 24 hours and full forecast, while the zero-future-irrigation risk forecast shows expected stress without intervention. Actuator timing, efficiency, water limits and pump safety belong to Stage 8.
 - Forecast horizon and sensitivity cases should adapt to available inputs; do not present local estimates as live forecasts or sensitivity bounds as calibrated probabilities.
 
 Reference: [FAO-56 meteorological data and missing-input ET methods](https://www.fao.org/4/x0490e/x0490e07.htm), [crop coefficients](https://www.fao.org/4/x0490e/x0490e0b.htm), [soil water stress](https://www.fao.org/4/x0490e/x0490e0e.htm).
@@ -384,7 +385,7 @@ Reuse current FastAPI, SQLite, React/Vite, App Lab and USB ADB deployment. Exten
 
 ### 8.1 Daily camera workflow
 
-Capture one image per day at a consistent daylight time using the Linux-side webcam. Store timestamp, local file reference and capture quality. Run local image analysis for crop-stage classification, visible indicators associated with water stress and periodic visual monitoring; the dashboard displays the latest snapshot and history, not a continuous video stream. Use crop-stage estimates as a proposed update to Kc only when adequately validated/confident; retain farmer-selected stage as fallback. Visible wilting/discoloration are nonspecific and do not independently trigger pump operation. Fuse validated visual observations with soil moisture and twin estimates. Camera failure/poor image quality must not prevent irrigation scheduling.
+Capture several images per day at consistent, configurable daylight times using the Linux-side webcam. Initially use morning, midday and afternoon. Store timestamp, local file reference and capture quality. Run local image analysis for crop-stage classification, visible indicators associated with water stress and periodic visual monitoring; the dashboard displays the latest snapshot and image history. Use crop-stage estimates as a proposed update to Kc only when adequately validated/confident; retain farmer-selected stage as fallback. Visible wilting/discoloration are nonspecific and do not independently trigger pump operation. Fuse validated visual observations with soil moisture and twin estimates. Camera failure/poor image quality must not prevent irrigation scheduling.
 
 ### 8.2 Failure and recovery behavior
 

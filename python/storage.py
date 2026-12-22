@@ -184,26 +184,67 @@ class Storage:
 
     def get_samples(self, limit: int):
         with self.connection() as db:
-            rows = db.execute("""SELECT s.*, r.sensor_id, r.value, r.unit, r.quality, r.depth_m, r.raw_value, r.raw_unit, r.quality_reason,
+            return self._read_samples(db, "SELECT * FROM samples WHERE plot_id = ? ORDER BY observed_at DESC, id DESC LIMIT ?",
+                                      (PLOT_ID, limit))
+
+    def _read_samples(self, db, selection, parameters):
+        rows = db.execute(f"""SELECT s.*, r.sensor_id, r.value, r.unit, r.quality, r.depth_m, r.raw_value, r.raw_unit, r.quality_reason,
                 json_extract(run.simulator_config, '$.connectivity') AS connectivity FROM
-                (SELECT * FROM samples WHERE plot_id = ? ORDER BY observed_at DESC, id DESC LIMIT ?) s
+                ({selection}) s
                 LEFT JOIN readings r ON r.sample_id = s.id
                 LEFT JOIN simulation_runs run ON run.id = s.run_id
-                ORDER BY s.observed_at DESC, s.id DESC, r.sensor_id""", (PLOT_ID, limit)).fetchall()
-            samples = {}
-            for row in rows:
-                sample = samples.setdefault(row["id"], {key: row[key] for key in (
-                    "id", "plot_id", "observed_at", "source", "profile", "sequence", "interval_seconds", "contract_version", "run_id", "connectivity")})
-                sample.setdefault("readings", [])
-                sample.setdefault("events", [])
-                if row["sensor_id"] is not None:
-                    sample["readings"].append({key: row[key] for key in (
-                        "sensor_id", "value", "unit", "quality", "depth_m", "raw_value", "raw_unit", "quality_reason")})
-            if samples:
-                placeholders = ", ".join("?" for _ in samples)
-                for row in db.execute(f"SELECT * FROM sample_events WHERE sample_id IN ({placeholders}) ORDER BY id", tuple(samples)):
-                    samples[row["sample_id"]]["events"].append({"id": row["id"], "event_type": row["event_type"], "details": json.loads(row["details"])})
+                ORDER BY s.observed_at DESC, s.id DESC, r.sensor_id""", parameters).fetchall()
+        samples = {}
+        for row in rows:
+            sample = samples.setdefault(row["id"], {key: row[key] for key in (
+                "id", "plot_id", "observed_at", "source", "profile", "sequence", "interval_seconds", "contract_version", "run_id", "connectivity")})
+            sample.setdefault("readings", [])
+            sample.setdefault("events", [])
+            if row["sensor_id"] is not None:
+                sample["readings"].append({key: row[key] for key in (
+                    "sensor_id", "value", "unit", "quality", "depth_m", "raw_value", "raw_unit", "quality_reason")})
+        if samples:
+            placeholders = ", ".join("?" for _ in samples)
+            for row in db.execute(f"SELECT * FROM sample_events WHERE sample_id IN ({placeholders}) ORDER BY id", tuple(samples)):
+                samples[row["sample_id"]]["events"].append({"id": row["id"], "event_type": row["event_type"], "details": json.loads(row["details"])})
         return list(samples.values())
+
+    def get_twin_inputs(self, now):
+        """Read one consistent plot/run and bounded history for a model calculation."""
+        with self.connection() as db:
+            db.execute("BEGIN")
+            plot = PlotConfig.model_validate_json(db.execute("SELECT config FROM plots WHERE id = ?", (PLOT_ID,)).fetchone()[0])
+            latest = db.execute("SELECT * FROM samples WHERE plot_id = ? AND observed_at <= ? ORDER BY observed_at DESC, id DESC LIMIT 1",
+                                (PLOT_ID, now.isoformat())).fetchone()
+            if latest is None:
+                return plot, [], []
+            active_run = db.execute("SELECT run_id FROM simulator WHERE plot_id = ?", (PLOT_ID,)).fetchone()[0]
+            if latest["source"] == "mock" and latest["run_id"] != active_run:
+                return plot, [], []
+            common = (PLOT_ID, latest["source"], latest["run_id"], latest["id"])
+            # Two hours of state correction, bounded by the normal ten-second cadence.
+            cutoff = (parse_time(latest["observed_at"]) - timedelta(hours=2)).isoformat()
+            history = self._read_samples(db, """SELECT * FROM samples WHERE plot_id = ? AND source = ?
+                AND run_id IS ? AND id <= ? AND observed_at >= ? ORDER BY observed_at DESC, id DESC LIMIT 900""",
+                (*common, cutoff))
+            # Compact hourly atmospheric statistics keep the API inexpensive on the UNO Q.
+            rows = db.execute("""SELECT (CAST(strftime('%s', s.observed_at) AS INTEGER) + 19800) / 3600 AS hour,
+                r.sensor_id, AVG(r.value) AS average, MIN(r.value) AS minimum, MAX(r.value) AS maximum, COUNT(*) AS count
+                FROM samples s JOIN readings r ON r.sample_id = s.id
+                WHERE s.plot_id = ? AND s.source = ? AND s.run_id IS ? AND s.id <= ? AND s.observed_at >= ?
+                AND r.quality IN ('simulated', 'valid') AND (
+                    (r.sensor_id = 'air_temperature' AND r.value BETWEEN -40 AND 65) OR
+                    (r.sensor_id = 'air_humidity' AND r.value BETWEEN 0 AND 100) OR
+                    (r.sensor_id = 'air_pressure' AND r.value BETWEEN 300 AND 1100) OR
+                    (r.sensor_id = 'solar_intensity' AND r.value BETWEEN 0 AND 100))
+                GROUP BY hour, r.sensor_id ORDER BY hour""",
+                (*common, (now - timedelta(hours=25)).isoformat())).fetchall()
+            hourly = {}
+            for row in rows:
+                start = datetime.fromtimestamp(row["hour"] * 3600 - 19800, timezone.utc).isoformat()
+                hourly.setdefault(start, {"start_at": start, "readings": {}})["readings"][row["sensor_id"]] = {
+                    key: row[key] for key in ("average", "minimum", "maximum", "count")}
+        return plot, history, list(hourly.values())
 
     def weather_cache(self, provider, latitude, longitude):
         with self.connection() as db:
@@ -243,7 +284,8 @@ class Storage:
             for provider in result["providers"]:
                 if provider["status"] != "ready":
                     continue
-                fetched_at = provider["fetched_at"]
+                # The local estimate has no external forecast or retention expiry.
+                fetched_at = provider["fetched_at"] or result["generated_at"]
                 expiry = (parse_time(fetched_at) + timedelta(hours=1)).isoformat() if provider["provider"] == "google" else None
                 if expiry and parse_time(expiry) <= datetime.now(timezone.utc):
                     continue

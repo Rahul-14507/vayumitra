@@ -12,7 +12,7 @@ from runtime_status import RuntimeStatus
 from models import PlotConfig, SimulatorConfig, WeatherLocation
 from simulator import SAMPLE_INTERVAL_SECONDS
 from storage import Storage
-from weather import WeatherService, indian_region
+from weather import WeatherService, indian_region, utc_now
 from twin import build_twin
 
 
@@ -113,9 +113,9 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
     @app.get("/api/twin")
     def twin_status(response: Response):
         response.headers["Cache-Control"] = "no-store"
-        plot = storage.get_plot()
-        samples = storage.get_samples(1)
-        result = build_twin(plot, samples[0] if samples else None, weather.snapshot())
+        now = utc_now()
+        plot, samples, hourly = storage.get_twin_inputs(now)
+        result = build_twin(plot, samples[0] if samples else None, weather.snapshot(), now, history=samples, hourly=hourly)
         storage.save_twin_runs(result)
         return result
 

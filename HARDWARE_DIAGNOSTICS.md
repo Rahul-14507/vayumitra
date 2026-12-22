@@ -12,8 +12,8 @@ These assignments assume the common analogue soil probes, analogue/digital raind
 | Deep moisture | A1 | 12-bit ADC, 0–4095 |
 | Solar cell | A2 through verified ADC conditioning | 12-bit ADC, 0–4095 |
 | Raindrop module | A3 (AO), D4 (DO) | Raw ADC counts and digital input level |
-| BME280 | SDA / SCL (A4/A5), I²C address 0x76 or 0x77 | Chip ID checked, temperature/pressure/humidity ADC registers |
-| 1.3-inch I²C OLED | Shared SDA / SCL, 0x3C or 0x3D | Address acknowledgement |
+| BME280 | SDA (D20), SCL (D21), I²C address 0x76 or 0x77 | Chip ID checked, temperature/pressure/humidity ADC registers |
+| 1.3-inch I²C OLED | Shared SDA (D20), SCL (D21), 0x3C or 0x3D | Address acknowledgement |
 | Flow sensor | D2, conditioned pulse signal | Falling-edge pulse count per interval and total since MCU boot |
 | Ultrasonic rain gauge | D5 TRIG, D6 ECHO through suitable conditioning | Echo duration in microseconds, bounded timeout |
 | SIM800L | D0 (RX from modem TX), D1 (TX to modem RX), compatible UART levels | AT command and OK response at 9600 baud |
@@ -21,6 +21,8 @@ These assignments assume the common analogue soil probes, analogue/digital raind
 | Rain-gauge power relay | D8 reserved | Output disabled; physical feedback unavailable |
 | Buzzer | D9 reserved | Output disabled; physical feedback unavailable |
 | USB webcam | Linux-side USB host via compatible powered hub | USB V4L2 device name and node visibility |
+
+Connect both I²C modules in parallel to the dedicated SDA and SCL pins on the UNO Q digital header. The Arduino `Wire` instance uses D20 and D21 on this board. [UNO Q user manual](https://docs.arduino.cc/tutorials/uno-q/user-manual).
 
 ## Power and wiring
 

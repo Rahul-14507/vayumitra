@@ -6,12 +6,12 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 ## Current milestone
 
-**Next: Stage 7 — dual-depth twin, rainfall and connectivity-adaptive ET.** Stage 6 is implemented, locally tested and verified on the UNO Q in simulation. Predictive irrigation, flow anomaly detection and communication services remain pending.
+**Next: Stage 8 — predictive irrigation scheduling and safe controller.** Stage 7 is implemented, locally tested and verified on the UNO Q in simulation. Predictive irrigation scheduling, flow anomaly detection and communication services remain pending.
 
 - Entire application runs on the UNO Q; Windows Git repository is source of truth. Develop and test software with simulation first; integrate physical hardware in Stage 12.
 - Retain tomato/loam and Wadule, Maharashtra as illustrative defaults pending confirmation; one zone only. Keep both weather providers and existing data/cache semantics.
 - BME280 (temp/humidity/pressure), two moisture probes at shallow/deep soil depths, raindrop-triggered ultrasonic bottle rain gauge (5–10 min measurements, relay-switched), solar cell for relative sunlight intensity, webcam, SIM800L, flow sensor, pump, two relay channels, OLED, buzzer, breadboard/wires. No tank-level use of ultrasonic sensor, solar power or wind sensor.
-- Support local web dashboard on LAN or UNO Q Wi-Fi AP, STM32-controlled GSM SMS/calls/DTMF and optional GPRS, and completely offline local intelligence/OLED/buzzer. Low-connectivity profile defaults to automatic with latched manual override; commercial profile uses dashboard-selected manual or automatic mode. Safety interlocks always apply. Webcam captures one daily image for stage, visual stress and periodic monitoring.
+- Support local web dashboard on LAN or UNO Q Wi-Fi AP, STM32-controlled GSM SMS/calls/DTMF and optional GPRS, and completely offline local intelligence/OLED/buzzer. Low-connectivity profile defaults to automatic with latched manual override; commercial profile uses dashboard-selected manual or automatic mode. Safety interlocks always apply. Plan several crop images daily for stage, visual stress and periodic monitoring, initially three configurable daylight capture times.
 - Do not automate physical pump operation before verifying fail-safe behavior. Preserve historical data, mock mode and board deployment workflow.
 
 ## Reusable completed foundations
@@ -23,14 +23,14 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 | 2 | Board-hosted UI/API, phone access over local Wi-Fi | Verified |
 | 3 | SQLite, plot settings, seeded mock observations, persisted histories | Verified; extended in Stage 6 |
 | 4 | Google Weather and Open-Meteo, cache and source status | Both providers live verified; offline ET fallback still pending |
-| 5 | Tomato water-balance twin, Hargreaves ET, risk/sensitivity runs | Verified for existing model; needs layer-aware correction and irrigation changes |
+| 5 | Tomato water-balance twin, Hargreaves ET, risk/sensitivity runs | Verified; extended with layer-aware correction and ET in Stage 7 |
 
 ### Existing deployment verification
 
-- Board hostname: tommy; USB ADB serial: 3423477701; app ID: user:vayumitra; board path: /home/arduino/ArduinoApps/vayumitra. Latest observed Wi-Fi address: http://10.124.161.70:8000 (may change; phone access to this address was not checked). App Lab 0.13.0, Arduino Zephyr 1.1.0, RouterBridge 0.4.4 and LED Matrix 0.1.3 observed.
+- Board hostname: tommy; USB ADB serial: 3423477701; app ID: user:vayumitra; board path: /home/arduino/ArduinoApps/vayumitra. Latest observed Wi-Fi address: http://10.193.42.70:8000 (may change; phone access to this address was not checked). App Lab 0.13.0, Arduino Zephyr 1.1.0, RouterBridge 0.4.4 and LED Matrix 0.1.3 observed.
 - Stage 3 verified seeded seven-observation samples, data persistence and configuration on board. Old schema includes legacy soil-temperature and rainfall fields; keep history, migrate instead of deleting.
 - Stage 4 verified 72-hour live forecasts for Wadule (18.9376, 74.3871) from both providers, separate SQLite caches and Google hourly expiry; provider valid times may differ by 30 minutes in India. API key remains ignored/local, not exposed to frontend.
-- Stage 5 passed five automated hand-case, mass-balance, ET units, rainfall alignment and dual-provider comparison tests. Deployed 18 files, schema 3 retained 1,098 sensor samples, two comparable 69-hour model runs and approximately 9.14/9.12 mm crop ET. Mock soil observations and indicative tomato parameters, not calibrated physical data. Current engine averages two depth readings; offline sensor-only ET is not implemented.
+- Stage 5 passed five automated hand-case, mass-balance, ET units, rainfall alignment and dual-provider comparison tests. Deployed 18 files, schema 3 retained 1,098 sensor samples, two comparable 69-hour model runs and approximately 9.14/9.12 mm crop ET. At that milestone the engine used averaged mock soil observations and forecast-only ET.
 - Stage 6 deployed 18 hash-verified files on 2026-12-22. Board API ready, Bridge connected, SQLite schema 4 with 3,372 preserved contract-1 samples and zero foreign-key issues. Contract-2 samples and events persisted; observed mock pump start at sequence 3, flow 8.333333 L/min and interval volume 1.388889 L. Existing tomato twin returned ready.
 - Preserve non-blocking STM32 LED double-beating heart (brightness 2/7, ~600 ms) on bridge ping. Hardware appearance confirmation remains open.
 - No revised sensors, GSM, OLED/buzzer, rain gauge, flow anomaly detector or pump relay functionality has been hardware-verified.
@@ -40,8 +40,8 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 | Stage | Focus | Status |
 |---|---|---|
 | 6 | Sensor data contract, migrations and simulator | Complete (board-verified mock workflow) |
-| 7 | Dual-depth twin, rainfall and connectivity-adaptive ET | Next |
-| 8 | Irrigation scenario scheduling and safe controller | Pending |
+| 7 | Dual-depth twin, rainfall and connectivity-adaptive ET | Complete (board-verified mock twin) |
+| 8 | Irrigation scenario scheduling and safe controller | Next |
 | 9 | Flow measurement, anomaly detection and water accounting | Pending |
 | 10 | Connectivity, SMS/call alerts and local feedback | Pending |
 | 11 | Single-zone dashboard, reports and daily crop imaging | Pending |
@@ -69,14 +69,18 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 - [x] Board firmware, live telemetry and diagnostics page verified on `tommy` on 2026-12-22. Deployed 21 hash-verified files, MCU GPIO readings and raw frames advancing at 2,000 ms, heartbeat connected and mock pipeline running. Disconnected input channels correctly show connection unverified/no response. Corrected the installed core's ultrasonic timeout behavior with a 25 ms microsecond-bounded measurement.
 - [ ] Individual peripheral connection tests await physical modules; verify against the proposed map and electrical interfaces before calibration or actuation.
 
+**End-to-end crop twin verification before Stage 7:** The previous tomato model used manually configured growth stage, averaged mock soil moisture, and valid weather forecasts to predict hourly water demand and soil state. A synthetic forecast test confirmed that changing the other simulated sensor values did not change that model and it became unavailable without a valid forecast. The target workflow is several local crop photos and calibrated sensor measurements feeding the twin, followed by a water-demand forecast, bounded irrigation schedule and measured delivered-water feedback.
+
 ### Stage 7 — Dual-depth digital twin and ET
 
-- [ ] Derive root-zone storage/deficit from calibrated shallow/deep measurements and layer thickness/root depth; implement quality-aware state correction, residuals and missing-probe fallback.
-- [ ] Use observed gauge rainfall and delivered irrigation for past/current water balance and forecast rain for future, preventing double counting. Convert distance to rainfall using catchment area and calibrated bottle geometry; test reset/overflow/missing data in simulation.
-- [ ] Add connected reference ET forecast or documented computed ET where supported. Implement local Hargreaves–Samani fallback using BME280 temperature history, latitude and date, with uncertainty for incomplete days; crop ET uses stage-specific Kc.
-- [ ] Distinguish live, cached, locally estimated and unavailable weather. Respect retention limits; never treat expired forecasts as current. Maintain standalone sensor-only prediction without requiring an internet API.
-- [ ] Reuse and adapt common time grid, stress model and sensitivity cases; ensure water balance in mm and litre conversion.
+- [x] Derive root-zone storage/deficit from calibrated shallow/deep measurements and layer thickness/root depth; implement quality-aware state correction, residuals and missing-probe fallback.
+- [x] Use observed gauge rainfall and delivered irrigation for past/current water balance and forecast rain for future, preventing double counting. Convert distance to rainfall using catchment area and calibrated bottle geometry; test reset/overflow/missing data in simulation.
+- [x] Add connected reference ET forecast or documented computed ET where supported. Implement local Hargreaves–Samani fallback using BME280 temperature history, latitude and date, with uncertainty for incomplete days; crop ET uses stage-specific Kc.
+- [x] Distinguish live, cached, locally estimated and unavailable weather. Respect retention limits; never treat expired forecasts as current. Maintain standalone sensor-only prediction without requiring an internet API.
+- [x] Reuse and adapt common time grid, stress model and sensitivity cases; ensure water balance in mm and litre conversion.
 - **Acceptance:** Hand cases and mass-balance tests pass; different shallow/deep profiles alter root-zone estimate appropriately; no-network case yields a clearly labelled irrigation demand estimate with reduced confidence.
+- **Local verification:** 18 automated tests passed (including the previous 12), frontend build passed, and FastAPI smoke test exercised both reference ET forecasts and offline ET with simulated rainfall and metered irrigation. State replay is bounded to the current run and two-hour history. Local climate uses temperature history and, with sufficient observations, humidity/pressure and estimated radiation/wind; the relative solar profile distributes hourly ET. Net estimated irrigation includes root-water deficits and forecast rain separately from potential ET. Physical calibration, capture-based crop-stage estimation, feasible schedules and relay control remain later milestones.
+- **Board verification:** Stage 7 deployed 23 hash-verified files on 2026-12-22. Model version 2 returned ready in 0.99 seconds with live Bridge and hardware diagnostics. The mock run estimated separate shallow/deep moisture of 28.47/31.21% VWC, 150 L metered irrigation within the state history, root-zone refill deficit of 0.638 mm and zero mass-balance residual. Both cached providers yielded comparable 68-hour forecasts, using forecast Hargreaves and provider ET0 respectively. The next-24-hour net irrigation estimate was 0 L for the current moist mock state. Local ET was 3.098 mm/day, marked low confidence with three hourly temperature observations.
 
 ### Stage 8 — Predictive irrigation scheduler and safe controller
 
@@ -108,14 +112,14 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 - [ ] Revise React UI for one field/zone, shallow and deep moisture, atmospheric sensors, rainfall depth, relative sunlight, crop stage, ET/deficit, twin predictions and confidence.
 - [ ] Present recommended irrigation time/duration/litres, alternatives/reasoning, pump state, planned vs delivered volume, anomalies and water-use history/report.
 - [ ] Show sources, age, mode, calibration/quality and missing values; indicate mock vs physical. Test responsive phone layout and local access.
-- [ ] Implement one daily local crop snapshot, image history, validated growth-stage estimation and visual stress screening; retain manual crop stage and label uncertainty. Do not block scheduling on vision; no continuous video stream.
+- [ ] Implement several local crop snapshots daily (initially three configurable daylight times), image history, validated growth-stage estimation and visual stress screening; retain manual crop stage and label uncertainty. Do not block scheduling on vision; no continuous video stream.
 - [ ] Optional PWA caching/installability only if secure context and target phone support are verified; local web browser remains primary.
 - **Acceptance:** End-to-end mock irrigate/alert/report workflow accessible locally from phone without internet when LAN link remains.
 
 ### Stage 12 — Physical integration
 
 - [ ] Confirm components, voltage levels, interfaces, pin assignments and supplies, two independent relay channels, pump protection, modem burst-current supply and safe solar-cell ADC conditioning before wiring.
-- [ ] Wire/calibrate BME280, shallow/deep soil probes, sunlight cell, flow sensor, rain detector, ultrasonic bottle gauge, OLED and buzzer. Validate webcam interface and one-snapshot-per-day scheduling.
+- [ ] Wire/calibrate BME280, shallow/deep soil probes, sunlight cell, flow sensor, rain detector, ultrasonic bottle gauge, OLED and buzzer. Validate webcam interface and several-snapshots-per-day scheduling.
 - [ ] Implement MCU nonblocking acquisition, pulse counting, wetness-triggered sampling every 5–10 min, gauge relay power sequencing, timestamp/quality/sequence buffering and Bridge acknowledgments/replay; preserve heartbeat.
 - [ ] Calibrate both moisture probes per soil and probe depth, flow pulse factor, gauge volume/catchment conversion and solar-cell proxy. Validate rainfall session start/stop, retained water, reset/drain and invalid ranges.
 - [ ] Validate pump relay control and fail-off, safe maximum runtime, no-flow protection and emergency stop before enabling automatic irrigation.

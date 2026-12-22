@@ -1,5 +1,6 @@
 #include "Arduino_RouterBridge.h"
 #include <Arduino_LED_Matrix.h>
+#include "hardware_diagnostics.h"
 
 const unsigned long HEARTBEAT_INTERVAL_MS = 3000;
 const unsigned long PING_FRAME_INTERVAL_MS = 120;
@@ -81,6 +82,7 @@ void setup() {
   matrix.draw(matrixPixels);
 
   Bridge.begin();
+  HardwareDiagnostics::begin();
   // Run the callback in the main loop context, alongside the animation.
   Bridge.provide_safe("bridge_ping", bridgePing);
 }
@@ -88,6 +90,7 @@ void setup() {
 void loop() {
   const unsigned long now = millis();
   updatePingAnimation(now);
+  HardwareDiagnostics::update(now);
 
   if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
     lastHeartbeat = now;

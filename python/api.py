@@ -69,6 +69,11 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
         response.headers["Cache-Control"] = "no-store"
         return runtime.snapshot()
 
+    @app.get("/api/hardware")
+    def hardware_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return runtime.hardware.snapshot()
+
     @app.get("/api/plot")
     def plot(response: Response):
         response.headers["Cache-Control"] = "no-store"
@@ -119,6 +124,13 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
         response.headers["Cache-Control"] = "no-store"
         return storage.get_simulator()
 
+    @app.get("/api/simulator/runs/{run_id}")
+    def simulation_run(run_id: int):
+        run = storage.get_simulation_run(run_id)
+        if run is None:
+            raise HTTPException(404, "Simulation run not found")
+        return run
+
     @app.put("/api/simulator")
     def update_simulator(config: SimulatorConfig):
         return storage.update_simulator(config)
@@ -128,6 +140,7 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
         response.headers["Cache-Control"] = "no-store"
         return {"samples": storage.get_samples(limit)}
 
+    @app.get("/hardware", include_in_schema=False)
     @app.get("/", include_in_schema=False)
     def frontend():
         index = STATIC_DIR / "index.html"

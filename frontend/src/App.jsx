@@ -120,7 +120,10 @@ export default function App() {
         </section>
 
         <section className="detail-card" aria-labelledby="hardware-heading">
-          <h2 id="hardware-heading">Hardware connection</h2>
+          <div className="section-heading">
+            <h2 id="hardware-heading">Hardware connection</h2>
+            <a className="refresh-button hardware-link" href="/hardware">Hardware diagnostics</a>
+          </div>
           <dl className="metrics">
             <Metric label="Last ping" value={bridge?.ping ? `#${bridge.ping.sequence}${bridge.ping.success ? ' · OK' : ' · Failed'}` : '—'} />
             <Metric label="Ping received" value={formatTime(bridge?.ping?.received_at)} />

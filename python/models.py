@@ -17,6 +17,21 @@ class PlotConfig(BaseModel):
     crop: str = Field(default="Tomato", min_length=1, max_length=80)
     crop_stage: Literal["initial", "development", "mid-season", "late-season"] = "development"
     root_depth_m: float = Field(default=0.4, gt=0, le=5)
+    shallow_layer_fraction: float = Field(default=0.5, gt=0, lt=1)
+    shallow_probe_depth_m: float = Field(default=0.1, gt=0, le=5)
+    deep_probe_depth_m: float = Field(default=0.3, gt=0, le=5)
+    shallow_raw_at_wilting: float = 800
+    shallow_raw_at_field_capacity: float = 500
+    deep_raw_at_wilting: float = 800
+    deep_raw_at_field_capacity: float = 500
+    solar_raw_dark: float = 0
+    solar_raw_bright: float = 1000
+    rain_catchment_area_cm2: float = Field(default=50, gt=0)
+    rain_storage_area_cm2: float = Field(default=50, gt=0)
+    rain_empty_distance_cm: float = Field(default=25, gt=0)
+    rain_min_distance_cm: float = Field(default=3, ge=0)
+    rain_sample_interval_seconds: int = Field(default=300, ge=300, le=600, multiple_of=10)
+    flow_pulses_per_litre: float = Field(default=450, gt=0)
     irrigation_capacity_l_per_hour: float = Field(default=500, ge=0)
     water_available_l: float = Field(default=2000, ge=0)
     labour_hours: float = Field(default=4, ge=0)
@@ -29,6 +44,15 @@ class PlotConfig(BaseModel):
             raise ValueError("Soil moisture must satisfy wilting point < field capacity < saturation")
         if (self.latitude is None) != (self.longitude is None):
             raise ValueError("Latitude and longitude must be supplied together")
+        if self.shallow_probe_depth_m >= self.deep_probe_depth_m:
+            raise ValueError("Shallow probe must be above the deep probe")
+        if (self.shallow_raw_at_wilting == self.shallow_raw_at_field_capacity
+                or self.deep_raw_at_wilting == self.deep_raw_at_field_capacity):
+            raise ValueError("Each moisture calibration must use two distinct raw values")
+        if self.solar_raw_dark == self.solar_raw_bright:
+            raise ValueError("Solar calibration must use distinct dark and bright values")
+        if self.rain_min_distance_cm >= self.rain_empty_distance_cm:
+            raise ValueError("Rain gauge minimum distance must be below the empty distance")
         return self
 
 
@@ -45,10 +69,35 @@ class SimulatorConfig(BaseModel):
     profile: Literal["normal", "dry", "hot", "heavy-rain"] = "normal"
     seed: int = Field(default=42, ge=0, le=2147483647)
     enabled: bool = True
+    flow_fault: Literal["none", "low-flow", "no-flow", "high-flow", "unexpected-flow"] = "none"
+    sensor_fault: Literal["none", "missing", "noisy", "drifting"] = "none"
+    fault_sensor: Literal["soil_moisture_shallow", "soil_moisture_deep", "air_temperature", "air_humidity", "air_pressure", "solar_intensity"] = "soil_moisture_shallow"
+    connectivity: Literal["wifi", "mobile-data", "sms-only", "offline"] = "wifi"
 
 
 class SensorReading(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
     sensor_id: str
-    value: float
+    value: float | None
     unit: str
-    quality: Literal["simulated", "valid", "suspect", "invalid"]
+    quality: Literal["simulated", "valid", "suspect", "invalid", "missing", "not_sampled"]
+    depth_m: float | None = Field(default=None, gt=0)
+    raw_value: float | None = None
+    raw_unit: str | None = None
+    quality_reason: str | None = None
+
+    @model_validator(mode="after")
+    def validate_observation(self):
+        if self.quality in ("valid", "simulated", "suspect") and self.value is None:
+            raise ValueError("A usable observation must have a value")
+        if self.quality in ("missing", "not_sampled") and self.value is not None:
+            raise ValueError("Missing or unsampled observations cannot have a measured value")
+        return self
+
+
+class SampleEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    event_type: Literal["pump", "rain_gauge", "flow_condition", "connectivity", "sensor_fault", "alert"]
+    details: dict

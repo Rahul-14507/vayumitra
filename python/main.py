@@ -13,19 +13,34 @@ def main():
     runtime = RuntimeStatus(mode="uno-q")
     sequence = 0
     heartbeat_registered = False
+    hardware_registered = False
 
     def receive_heartbeat(counter: int, uptime_ms: int):
         runtime.record_heartbeat(counter, uptime_ms)
         print(f"[MCU -> Python] Heartbeat {counter}, uptime={uptime_ms} ms", flush=True)
 
+    def receive_hardware(version, frame_sequence, uptime_ms, interval_ms, shallow_adc, deep_adc, solar_adc,
+                         rain_adc, rain_digital, flow_pulses, flow_total, echo_us, bme_address,
+                         bme_temperature, bme_pressure, bme_humidity, oled_address, modem_reply):
+        try:
+            runtime.hardware.record(version, frame_sequence, uptime_ms, interval_ms, shallow_adc, deep_adc,
+                                    solar_adc, rain_adc, rain_digital, flow_pulses, flow_total, echo_us,
+                                    bme_address, bme_temperature, bme_pressure, bme_humidity, oled_address, modem_reply)
+        except ValueError as error:
+            print(f"[Hardware] Rejected raw frame: {error}", flush=True)
+
     def loop():
-        nonlocal sequence, heartbeat_registered
+        nonlocal sequence, heartbeat_registered, hardware_registered
         sequence += 1
 
         try:
             if not heartbeat_registered:
                 Bridge.provide("bridge_heartbeat", receive_heartbeat)
                 heartbeat_registered = True
+
+            if not hardware_registered:
+                Bridge.provide("hardware_raw", receive_hardware)
+                hardware_registered = True
 
             reply = Bridge.call("bridge_ping", sequence)
             success = reply == sequence

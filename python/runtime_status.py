@@ -1,6 +1,7 @@
 import threading
 import time
 from datetime import datetime, timezone
+from hardware_diagnostics import HardwareDiagnostics
 
 
 class RuntimeStatus:
@@ -12,6 +13,7 @@ class RuntimeStatus:
         self.lock = threading.Lock()
         self.ping = None
         self.heartbeat = None
+        self.hardware = HardwareDiagnostics(mode)
 
     def record_ping(self, sequence: int, success: bool):
         with self.lock:

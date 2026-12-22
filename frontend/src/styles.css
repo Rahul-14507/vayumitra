@@ -92,7 +92,17 @@ th { color: #64736a; font-weight: 600; }
 .risk-cell { min-height: 1rem; border-radius: 2px; }
 .risk-timeline .section-note { font-size: 0.75rem; margin-top: 0.75rem; }
 
+.hardware-link { display: inline-block; text-decoration: none; }
+.back-link { color: #fff; font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; }
+.hardware-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.hardware-device { margin-bottom: 0; min-width: 0; }
+.hardware-device h2 { margin-bottom: 0.3rem; }
+.hardware-pins { font-size: 0.85rem; margin-bottom: 1rem; color: #42564b; }
+.hardware-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hardware-note { font-size: 0.85rem; margin-top: 1rem; margin-bottom: 0; }
+
 @media (max-width: 780px) {
+  .hardware-grid { grid-template-columns: 1fr; }
   .weather-providers { grid-template-columns: 1fr; }
   .summary { grid-template-columns: 1fr; }
   .summary-card { min-height: 120px; }

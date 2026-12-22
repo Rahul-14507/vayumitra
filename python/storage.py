@@ -6,12 +6,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from models import PlotConfig, SensorReading, SimulatorConfig
-from simulator import SAMPLE_INTERVAL_SECONDS, simulate_readings
+from simulator import SAMPLE_INTERVAL_SECONDS, simulate_sample
 from weather import parse_time
 
 
 PLOT_ID = 1
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+SENSOR_CONTRACT_VERSION = 2
 
 
 class Storage:
@@ -71,8 +72,34 @@ class Storage:
                     result TEXT NOT NULL, PRIMARY KEY (provider, latitude, longitude)
                 )""")
                 db.execute("PRAGMA user_version = 3")
+            if version < 4:
+                db.execute("""CREATE TABLE simulation_runs (
+                    id INTEGER PRIMARY KEY, plot_id INTEGER NOT NULL REFERENCES plots(id),
+                    started_at TEXT NOT NULL, plot_config TEXT NOT NULL, simulator_config TEXT NOT NULL
+                )""")
+                db.execute("ALTER TABLE simulator ADD COLUMN run_id INTEGER REFERENCES simulation_runs(id)")
+                db.execute("ALTER TABLE samples ADD COLUMN contract_version INTEGER NOT NULL DEFAULT 1")
+                db.execute("ALTER TABLE samples ADD COLUMN run_id INTEGER REFERENCES simulation_runs(id)")
+                db.execute("""CREATE TABLE readings_v4 (
+                    sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+                    sensor_id TEXT NOT NULL, value REAL, unit TEXT NOT NULL, quality TEXT NOT NULL,
+                    depth_m REAL, raw_value REAL, raw_unit TEXT, quality_reason TEXT,
+                    PRIMARY KEY (sample_id, sensor_id)
+                )""")
+                db.execute("""INSERT INTO readings_v4(sample_id, sensor_id, value, unit, quality)
+                    SELECT sample_id, sensor_id, value, unit, quality FROM readings""")
+                db.execute("DROP TABLE readings")
+                db.execute("ALTER TABLE readings_v4 RENAME TO readings")
+                db.execute("""CREATE TABLE sample_events (
+                    id INTEGER PRIMARY KEY, sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+                    event_type TEXT NOT NULL, details TEXT NOT NULL
+                )""")
+                db.execute("CREATE INDEX sample_events_sample_id ON sample_events(sample_id)")
+                # Historical steps belong to the previous contract. Begin a new run.
+                db.execute("UPDATE simulator SET step = 0")
+                db.execute("PRAGMA user_version = 4")
             db.execute("INSERT OR IGNORE INTO plots VALUES (?, ?)", (PLOT_ID, PlotConfig().model_dump_json()))
-            db.execute("INSERT OR IGNORE INTO simulator VALUES (?, ?, 0)", (PLOT_ID, SimulatorConfig().model_dump_json()))
+            db.execute("INSERT OR IGNORE INTO simulator(plot_id, config, step) VALUES (?, ?, 0)", (PLOT_ID, SimulatorConfig().model_dump_json()))
 
     def get_plot(self):
         with self.connection() as db:
@@ -80,60 +107,102 @@ class Storage:
 
     def update_plot(self, config: PlotConfig):
         with self.connection() as db:
-            db.execute("UPDATE plots SET config = ? WHERE id = ?", (config.model_dump_json(), PLOT_ID))
+            db.execute("BEGIN IMMEDIATE")
+            self._update_plot(db, config)
         return config
+
+    def _update_plot(self, db, config):
+        previous = PlotConfig.model_validate_json(db.execute("SELECT config FROM plots WHERE id = ?", (PLOT_ID,)).fetchone()[0])
+        db.execute("UPDATE plots SET config = ? WHERE id = ?", (config.model_dump_json(), PLOT_ID))
+        if previous != config:
+            db.execute("UPDATE simulator SET step = 0, run_id = NULL WHERE plot_id = ?", (PLOT_ID,))
 
     def update_plot_fields(self, fields):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             previous = PlotConfig.model_validate_json(db.execute("SELECT config FROM plots WHERE id = ?", (PLOT_ID,)).fetchone()[0])
             config = PlotConfig.model_validate({**previous.model_dump(), **fields})
-            db.execute("UPDATE plots SET config = ? WHERE id = ?", (config.model_dump_json(), PLOT_ID))
+            self._update_plot(db, config)
         return config
 
     def get_simulator(self):
         with self.connection() as db:
-            row = db.execute("SELECT config, step FROM simulator WHERE plot_id = ?", (PLOT_ID,)).fetchone()
-            return {**SimulatorConfig.model_validate_json(row["config"]).model_dump(), "next_step": row["step"], "interval_seconds": SAMPLE_INTERVAL_SECONDS}
+            row = db.execute("SELECT config, step, run_id FROM simulator WHERE plot_id = ?", (PLOT_ID,)).fetchone()
+            return {**SimulatorConfig.model_validate_json(row["config"]).model_dump(), "next_step": row["step"],
+                    "run_id": row["run_id"], "interval_seconds": SAMPLE_INTERVAL_SECONDS}
 
     def update_simulator(self, config: SimulatorConfig):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT config, step FROM simulator WHERE plot_id = ?", (PLOT_ID,)).fetchone()
+            row = db.execute("SELECT config, step, run_id FROM simulator WHERE plot_id = ?", (PLOT_ID,)).fetchone()
             old = SimulatorConfig.model_validate_json(row["config"])
-            step = row["step"] if (old.profile, old.seed) == (config.profile, config.seed) else 0
-            db.execute("UPDATE simulator SET config = ?, step = ? WHERE plot_id = ?", (config.model_dump_json(), step, PLOT_ID))
+            same_run = old.model_dump(exclude={"enabled"}) == config.model_dump(exclude={"enabled"})
+            step, run_id = (row["step"], row["run_id"]) if same_run else (0, None)
+            db.execute("UPDATE simulator SET config = ?, step = ?, run_id = ? WHERE plot_id = ?",
+                       (config.model_dump_json(), step, run_id, PLOT_ID))
         return self.get_simulator()
 
-    def _insert_sample(self, db, readings: list[SensorReading], *, source: str, observed_at: datetime, profile=None, sequence=None, interval_seconds=None):
-        cursor = db.execute("INSERT INTO samples(plot_id, observed_at, source, profile, sequence, interval_seconds) VALUES (?, ?, ?, ?, ?, ?)",
-                            (PLOT_ID, observed_at.astimezone(timezone.utc).isoformat(), source, profile, sequence, interval_seconds))
-        db.executemany("INSERT INTO readings VALUES (?, ?, ?, ?, ?)",
-                       [(cursor.lastrowid, reading.sensor_id, reading.value, reading.unit, reading.quality) for reading in readings])
+    def get_simulation_run(self, run_id):
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM simulation_runs WHERE plot_id = ? AND id = ?", (PLOT_ID, run_id)).fetchone()
+        if row is None:
+            return None
+        return {**dict(row), "plot_config": json.loads(row["plot_config"]), "simulator_config": json.loads(row["simulator_config"])}
+
+    def _insert_sample(self, db, readings: list[SensorReading], *, source: str, observed_at: datetime,
+                       profile=None, sequence=None, interval_seconds=None, run_id=None, events=()):
+        cursor = db.execute("""INSERT INTO samples(plot_id, observed_at, source, profile, sequence, interval_seconds, contract_version, run_id)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (PLOT_ID, observed_at.astimezone(timezone.utc).isoformat(), source, profile, sequence,
+                             interval_seconds, SENSOR_CONTRACT_VERSION, run_id))
+        sample_id = cursor.lastrowid
+        db.executemany("""INSERT INTO readings(sample_id, sensor_id, value, unit, quality, depth_m, raw_value, raw_unit, quality_reason)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       [(sample_id, reading.sensor_id, reading.value, reading.unit, reading.quality,
+                         reading.depth_m, reading.raw_value, reading.raw_unit, reading.quality_reason) for reading in readings])
+        db.executemany("INSERT INTO sample_events(sample_id, event_type, details) VALUES (?, ?, ?)",
+                       [(sample_id, item.event_type, json.dumps(item.details, allow_nan=False)) for item in events])
 
     def sample_mock(self):
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT config, step FROM simulator WHERE plot_id = ?", (PLOT_ID,)).fetchone()
+            row = db.execute("SELECT config, step, run_id FROM simulator WHERE plot_id = ?", (PLOT_ID,)).fetchone()
             settings = SimulatorConfig.model_validate_json(row["config"])
             if not settings.enabled:
                 return
             plot = PlotConfig.model_validate_json(db.execute("SELECT config FROM plots WHERE id = ?", (PLOT_ID,)).fetchone()[0])
             step = row["step"]
-            self._insert_sample(db, simulate_readings(plot, settings, step), source="mock", observed_at=datetime.now(timezone.utc),
-                                profile=settings.profile, sequence=step, interval_seconds=SAMPLE_INTERVAL_SECONDS)
-            db.execute("UPDATE simulator SET step = step + 1 WHERE plot_id = ?", (PLOT_ID,))
+            now = datetime.now(timezone.utc)
+            run_id = row["run_id"]
+            if run_id is None:
+                run_id = db.execute("""INSERT INTO simulation_runs(plot_id, started_at, plot_config, simulator_config)
+                    VALUES (?, ?, ?, ?)""", (PLOT_ID, now.isoformat(), plot.model_dump_json(), settings.model_dump_json())).lastrowid
+            readings, events = simulate_sample(plot, settings, step)
+            self._insert_sample(db, readings, source="mock", observed_at=now, profile=settings.profile, sequence=step,
+                                interval_seconds=SAMPLE_INTERVAL_SECONDS, run_id=run_id, events=events)
+            db.execute("UPDATE simulator SET step = step + 1, run_id = ? WHERE plot_id = ?", (run_id, PLOT_ID))
 
     def get_samples(self, limit: int):
         with self.connection() as db:
-            rows = db.execute("""SELECT s.*, r.sensor_id, r.value, r.unit, r.quality FROM
+            rows = db.execute("""SELECT s.*, r.sensor_id, r.value, r.unit, r.quality, r.depth_m, r.raw_value, r.raw_unit, r.quality_reason,
+                json_extract(run.simulator_config, '$.connectivity') AS connectivity FROM
                 (SELECT * FROM samples WHERE plot_id = ? ORDER BY observed_at DESC, id DESC LIMIT ?) s
-                JOIN readings r ON r.sample_id = s.id
+                LEFT JOIN readings r ON r.sample_id = s.id
+                LEFT JOIN simulation_runs run ON run.id = s.run_id
                 ORDER BY s.observed_at DESC, s.id DESC, r.sensor_id""", (PLOT_ID, limit)).fetchall()
-        samples = {}
-        for row in rows:
-            sample = samples.setdefault(row["id"], {key: row[key] for key in ("id", "plot_id", "observed_at", "source", "profile", "sequence", "interval_seconds")})
-            sample.setdefault("readings", []).append({key: row[key] for key in ("sensor_id", "value", "unit", "quality")})
+            samples = {}
+            for row in rows:
+                sample = samples.setdefault(row["id"], {key: row[key] for key in (
+                    "id", "plot_id", "observed_at", "source", "profile", "sequence", "interval_seconds", "contract_version", "run_id", "connectivity")})
+                sample.setdefault("readings", [])
+                sample.setdefault("events", [])
+                if row["sensor_id"] is not None:
+                    sample["readings"].append({key: row[key] for key in (
+                        "sensor_id", "value", "unit", "quality", "depth_m", "raw_value", "raw_unit", "quality_reason")})
+            if samples:
+                placeholders = ", ".join("?" for _ in samples)
+                for row in db.execute(f"SELECT * FROM sample_events WHERE sample_id IN ({placeholders}) ORDER BY id", tuple(samples)):
+                    samples[row["sample_id"]]["events"].append({"id": row["id"], "event_type": row["event_type"], "details": json.loads(row["details"])})
         return list(samples.values())
 
     def weather_cache(self, provider, latitude, longitude):

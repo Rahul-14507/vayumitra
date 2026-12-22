@@ -12,7 +12,7 @@ We are building a single irrigation zone with shallow and deep soil moisture rea
 - The webcam captures one crop snapshot daily for crop-stage estimation, visible stress screening and periodic visual monitoring.
 - Solar cell is a measurement input, not a power source. Ultrasonic sensor is dedicated to the rain gauge, not water tank level. No anemometer is planned.
 
-**Implemented:** UNO Q deployment, Bridge, React/FastAPI, SQLite, mock readings, weather providers and existing tomato digital twin. **Planned:** new hardware data contract, layer-aware twin and local ET fallback, predictive scheduling, flow anomaly detection and water reporting, GSM/local alerts, physical integration and baseline evaluation. The setup and API descriptions below document the existing working software; they are not claims that the planned features have been implemented.
+**Implemented:** UNO Q deployment, Bridge, React/FastAPI, SQLite, mock readings, weather providers and existing tomato digital twin. Stage 6 adds the revised sensor contract and irrigation simulator, deployed and verified in mock operation on the UNO Q. **Planned:** layer-aware twin and local ET fallback, predictive scheduling, flow anomaly detection and water reporting, GSM/local alerts, physical integration and baseline evaluation.
 
 ## Local development
 
@@ -43,22 +43,43 @@ To test the production layout on the PC, run `npm.cmd --prefix frontend run buil
 | `GET /` | Built React application |
 | `GET /api/health` | API readiness and service identifier |
 | `GET /api/status` | Runtime mode, server uptime, live Bridge state and last ping/heartbeat if available |
-| `GET /api/plot`, `PUT /api/plot` | Read or update the plot configuration |
-| `GET /api/simulator`, `PUT /api/simulator` | Read or update the mock sensor scenario, seed and enabled state |
-| `GET /api/readings?limit=24` | Recent stored sensor samples, newest first (up to 500 per request) |
+| `GET /hardware`, `GET /api/hardware` | Hardware diagnostics page and live uncalibrated MCU/USB device snapshot |
+| `GET /api/plot`, `PUT /api/plot`, `PATCH /api/plot` | Read or update single-zone configuration and calibration |
+| `GET /api/simulator`, `PUT /api/simulator` | Read or update mock scenario, seed, faults, connectivity and enabled state |
+| `GET /api/simulator/runs/{run_id}` | Immutable plot and simulator settings behind a stored mock run |
+| `GET /api/readings?limit=24` | Recent stored sensor samples and associated events, newest first (up to 500 per request) |
 | `GET /api/weather` | Selected coordinates, independent provider caches, freshness and forecast hours |
 | `PUT /api/weather/location` | Set the plot's Indian latitude and longitude and retrieve forecasts |
 | `POST /api/weather/refresh` | Request a refresh of both providers (one-minute minimum per provider) |
 | `GET /api/twin` | Tomato root-zone water balance, risk timeline and sensitivity cases for each provider |
 | `GET /docs` | Interactive API documentation |
 
-## Existing plot configuration and simulated readings (to be revised in Stage 6)
+## Single-zone configuration and simulated readings
+
+The physical diagnostics foundation is documented in [HARDWARE_DIAGNOSTICS.md](HARDWARE_DIAGNOSTICS.md). Open **Hardware diagnostics** from the farm overview to inspect the proposed pin interfaces and raw readings independently of the simulator.
 
 Stage 3 stores data in SQLite at `data/vayumitra.sqlite3` relative to the application root. The database is created and migrated automatically on startup. On the UNO Q this directory persists in the board's app folder through normal deployments and restarts. The `VAYUMITRA_DB_PATH` environment variable can select a separate local database for testing.
 
-Use the dashboard to edit the plot, soil water parameters, crop and growth stage, irrigation capacity and water, labour and budget constraints. The default tomato/loam configuration is illustrative and can be edited. Plot coordinates are optional until the weather integration is configured. Soil moisture thresholds must be ordered from wilting point through field capacity to saturation.
+Use the dashboard to edit zone area, soil water parameters, crop stage, irrigation capacity, water allowance, shallow-layer fraction of root depth, separate probe depths and calibration. The default tomato/loam configuration and moisture depths (0.10 m and 0.30 m) are illustrative. The two layers currently share the existing soil parameters. Coordinates remain optional until weather integration is configured. Soil moisture thresholds must be ordered from wilting point through field capacity to saturation. Legacy labour, budget and risk fields remain in stored settings and the API for compatibility.
 
-The simulator generates seven observations per sample every ten seconds. Choose normal, dry, hot or heavy-rain conditions, set the random seed, or pause generation. The seed and sequence produce reproducible readings for the same plot and scenario. Each sample records a UTC timestamp, plot ID, source, scenario, sequence and interval; each observation contains sensor ID, value, unit and quality. The Stage 5 raindrop sensor signal is wet/dry (`rain_detected`, 0 or 1). In the existing implementation quantitative rain amounts come from weather forecasts; earlier mock rainfall-depth observations remain in the database as legacy data. The revised model will ingest observed rainfall from the ultrasonic bottle gauge, maintain separate shallow/deep observations, and add sunlight, flow and pump state. Legacy soil-temperature readings and resource fields remain historical/compatibility data. All observations are labelled as mock data.
+SQLite schema 4 preserves the prior readings, settings, weather caches and twin runs. New samples use sensor contract version 2; migrated samples retain contract version 1. Each stores its UTC collection timestamp, plot ID, source, scenario, sequence, interval and simulation run ID. Each reading includes sensor ID, nullable value, unit, quality and optional probe depth, raw reading/unit and quality reason. The quality values include `simulated`, `valid`, `suspect`, `invalid`, `missing` and `not_sampled`.
+
+| Observation IDs | Values |
+| --- | --- |
+| `soil_moisture_shallow`, `soil_moisture_deep` | % VWC, depth (m) and mock raw sensor count |
+| `air_temperature`, `air_humidity`, `air_pressure` | BME280 °C, % RH, hPa |
+| `solar_intensity` | Relative intensity (%) and mock raw solar signal |
+| `rain_detected`, `rain_gauge_relay_on` | Wetness and gauge power at measurement (0/1) |
+| `rain_gauge_distance`, `rainfall_increment` | Distance to water (cm) and measured incremental depth (mm); null between measurements or if an increment is invalid |
+| `pump_on`, `pump_relay_on` | Simulated pump and relay state (0/1) |
+| `flow_expected`, `flow_rate` | Expected and observed L/min; observed raw value counts pulses in this interval |
+| `flow_interval_volume`, `flow_total_volume` | Metered litres in this interval and cumulative litres in this mock run |
+
+Mock observations advance in ten-second intervals. The normal, dry, hot and heavy-rain scenarios generate distinct moisture profiles, daily temperature/sunlight cycles (starting at simulated 08:00), and illustrative irrigation wetting. Choose a seed, missing/noisy/drifting sensor, normal/low/no/high/unexpected flow, and Wi-Fi/mobile-data/SMS-only/offline connectivity. The connectivity and alerts are scenario labels for future services; they do not change the actual weather transport.
+
+The mock pump runs for two minutes in each ten-minute cycle, starting 30 seconds into the cycle. Heavy rain generates a baseline plus three increments at the configured 5–10 minute gauge interval, followed by a dry interval and simulated drain/reset. The relay state records whether the sample occurred during a measurement; the associated event records power-off afterwards. Gauge calibration uses a cylindrical bottle's storage and catchment areas, detects invalid distance/overflow and avoids counting retained water twice. Flow totals derive from integer pulses and configured pulses per litre. Pump, rain gauge, flow condition ground truth, connectivity, injected sensor faults and simulated alerts are stored alongside samples.
+
+The same configuration, seed and sequence reproduce the readings and events. Changing plot or simulator settings starts a new run with its own configuration snapshot and cumulative meter total; pausing/resuming or restarting the application preserves the current run and sequence. Simulated elapsed time advances only on generated samples, including after a pause. Stage 7 will assimilate the new rain and flow readings into the layer-aware twin; its existing forecast-based water balance remains available.
 
 ## Weather providers and offline forecast cache
 
@@ -96,7 +117,7 @@ The currently implemented provider runs start from the same average of the two m
 
 Risk screening uses the FAO depletion fraction, heat thresholds of 32°C and 35°C (particularly relevant to flowering), and heuristic moderate/high waterlogging thresholds at 50%/80% of storage between field capacity and saturation. Dry/hot and wet/cool sensitivity cases vary rain by 50%, ET by 20%, and temperature by 2°C, with a wider range for older forecasts. These are sensitivity bounds; calibrated event probabilities require field evaluation. [Tomato heat stress](https://www.ontario.ca/page/extreme-temperature-effects-tomato-and-pepper-crops).
 
-SQLite schema version 3 stores the latest generated model result per provider/location, including timestamps, input assumptions, risk summaries and hourly timelines. Google-derived runs expire with their hourly forecast. Run the hand-case checks with `py -m unittest discover -s tests -v`.
+The twin-run cache introduced in SQLite schema version 3 stores the latest generated model result per provider/location, including timestamps, input assumptions, risk summaries and hourly timelines. Google-derived runs expire with their hourly forecast. Run the hand-case checks with `py -m unittest discover -s tests -v`.
 
 ## Phase 0 — Bridge communication
 
@@ -164,6 +185,6 @@ Connect the phone and UNO Q to the same Wi-Fi network, or connect the UNO Q to t
 .\.cache\platform-tools\adb.exe shell ip -4 -brief addr show wlan0
 ```
 
-Open `http://<board-ip>:8000` in the phone's browser. The current verified board address is `http://192.168.1.9:8000`. If the board changes networks or reconnects, check its address again. The dashboard and API run on the UNO Q, which needs power and a reachable local network connection to serve the phone. The PC can be disconnected. A secured board-hosted Wi-Fi access point is planned for phone access without a router or internet; SMS/call/keypad interactions will use compatible 2G coverage, and OLED/buzzer will provide local feedback. These new interfaces are planned, not implemented yet.
+Open `http://<board-ip>:8000` in the phone's browser. The latest observed board address is `http://10.124.161.70:8000`; phone access on this network has yet to be tested. If the board changes networks or reconnects, check its address again. The dashboard and API run on the UNO Q, which needs power and a reachable local network connection to serve the phone. The PC can be disconnected. A secured board-hosted Wi-Fi access point is planned for phone access without a router or internet; SMS/call/keypad interactions will use compatible 2G coverage, and OLED/buzzer will provide local feedback. These new interfaces are planned, not implemented yet.
 
 See the official [Android Platform-Tools download](https://developer.android.com/tools/releases/platform-tools), [App CLI guide](https://docs.arduino.cc/software/app-lab/cli/cli) and [Bridge API reference](https://docs.arduino.cc/software/app-lab/bridge/bridge-api).

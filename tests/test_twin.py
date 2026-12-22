@@ -6,7 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
-from models import PlotConfig
+from models import PlotConfig, SimulatorConfig
+from simulator import simulate_readings
 from twin import align_forecast, build_twin, daily_et0, extraterrestrial_radiation, soil_step, simulate_water_balance
 
 
@@ -73,6 +74,12 @@ class TwinTests(unittest.TestCase):
         self.assertEqual(first["hours"], second["hours"])
         self.assertGreater(first["hours"], 65)
         self.assertIn("risk_range", first["timeline"][0])
+        revised_sample = {**sample, "readings": [
+            reading.model_dump() for reading in simulate_readings(plot, SimulatorConfig(), 0)
+        ]}
+        revised_result = build_twin(plot, revised_sample, weather, now)
+        self.assertTrue(revised_result["comparable"])
+        self.assertEqual(revised_result["status"], "ready")
         rows[0]["forecast"] = None
         rows[0]["state"] = "unavailable"
         fallback = build_twin(plot, sample, weather, now)

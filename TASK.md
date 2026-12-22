@@ -6,7 +6,7 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 ## Current milestone
 
-**Next: Stage 6 — extend the sensor/data contract and simulated irrigation workflow.** Stages 0–5 are completed foundations. The new irrigation, flow monitoring and communication features are pending implementation and hardware validation.
+**Next: Stage 7 — dual-depth twin, rainfall and connectivity-adaptive ET.** Stage 6 is implemented, locally tested and verified on the UNO Q in simulation. Predictive irrigation, flow anomaly detection and communication services remain pending.
 
 - Entire application runs on the UNO Q; Windows Git repository is source of truth. Develop and test software with simulation first; integrate physical hardware in Stage 12.
 - Retain tomato/loam and Wadule, Maharashtra as illustrative defaults pending confirmation; one zone only. Keep both weather providers and existing data/cache semantics.
@@ -21,16 +21,17 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 | 0 | App Lab scaffold, Bridge ping and heartbeat, dim double-beating LED heart, ADB deployment | Verified on board |
 | 1 | React/Vite frontend, FastAPI/Uvicorn backend, App Lab configuration | Verified |
 | 2 | Board-hosted UI/API, phone access over local Wi-Fi | Verified |
-| 3 | SQLite, plot settings, seeded mock observations, persisted histories | Verified; needs new observation schema |
+| 3 | SQLite, plot settings, seeded mock observations, persisted histories | Verified; extended in Stage 6 |
 | 4 | Google Weather and Open-Meteo, cache and source status | Both providers live verified; offline ET fallback still pending |
 | 5 | Tomato water-balance twin, Hargreaves ET, risk/sensitivity runs | Verified for existing model; needs layer-aware correction and irrigation changes |
 
 ### Existing deployment verification
 
-- Board hostname: tommy; USB ADB serial: 3423477701; app ID: user:vayumitra; board path: /home/arduino/ArduinoApps/vayumitra. Last known Wi-Fi URL: http://192.168.1.9:8000 (may change). App Lab 0.13.0, Arduino Zephyr 1.1.0, RouterBridge 0.4.4 and LED Matrix 0.1.3 observed.
+- Board hostname: tommy; USB ADB serial: 3423477701; app ID: user:vayumitra; board path: /home/arduino/ArduinoApps/vayumitra. Latest observed Wi-Fi address: http://10.124.161.70:8000 (may change; phone access to this address was not checked). App Lab 0.13.0, Arduino Zephyr 1.1.0, RouterBridge 0.4.4 and LED Matrix 0.1.3 observed.
 - Stage 3 verified seeded seven-observation samples, data persistence and configuration on board. Old schema includes legacy soil-temperature and rainfall fields; keep history, migrate instead of deleting.
 - Stage 4 verified 72-hour live forecasts for Wadule (18.9376, 74.3871) from both providers, separate SQLite caches and Google hourly expiry; provider valid times may differ by 30 minutes in India. API key remains ignored/local, not exposed to frontend.
 - Stage 5 passed five automated hand-case, mass-balance, ET units, rainfall alignment and dual-provider comparison tests. Deployed 18 files, schema 3 retained 1,098 sensor samples, two comparable 69-hour model runs and approximately 9.14/9.12 mm crop ET. Mock soil observations and indicative tomato parameters, not calibrated physical data. Current engine averages two depth readings; offline sensor-only ET is not implemented.
+- Stage 6 deployed 18 hash-verified files on 2026-12-22. Board API ready, Bridge connected, SQLite schema 4 with 3,372 preserved contract-1 samples and zero foreign-key issues. Contract-2 samples and events persisted; observed mock pump start at sequence 3, flow 8.333333 L/min and interval volume 1.388889 L. Existing tomato twin returned ready.
 - Preserve non-blocking STM32 LED double-beating heart (brightness 2/7, ~600 ms) on bridge ping. Hardware appearance confirmation remains open.
 - No revised sensors, GSM, OLED/buzzer, rain gauge, flow anomaly detector or pump relay functionality has been hardware-verified.
 
@@ -38,8 +39,8 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 | Stage | Focus | Status |
 |---|---|---|
-| 6 | Sensor data contract, migrations and simulator | Next |
-| 7 | Dual-depth twin, rainfall and connectivity-adaptive ET | Pending |
+| 6 | Sensor data contract, migrations and simulator | Complete (board-verified mock workflow) |
+| 7 | Dual-depth twin, rainfall and connectivity-adaptive ET | Next |
 | 8 | Irrigation scenario scheduling and safe controller | Pending |
 | 9 | Flow measurement, anomaly detection and water accounting | Pending |
 | 10 | Connectivity, SMS/call alerts and local feedback | Pending |
@@ -49,12 +50,24 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 ### Stage 6 — Data contract, storage and simulator
 
-- [ ] Inventory existing models, API, simulator, storage and twin tests; identify reusable code and old-only fields.
-- [ ] Extend versioned schema with shallow/deep probe IDs/depth, BME280 values, relative solar signal, rain wetness, gauge distance/depth increment and quality, flow and cumulative volume, pump/relay state, connectivity and alert events. Preserve historical records and provenance.
-- [ ] Simulate dry/wet layers, temperature cycles, sunlight, measured rain events, pump runs, expected/abnormal flow and missing/noisy/drifting sensors with reproducible seeds. Simulate gauge sampling and actuator state without physical GPIO.
-- [ ] Update plot config for one zone, soil layer/root parameters, crop stage, area, water allowance, pump capacity and calibration; preserve existing configuration compatibility.
-- [ ] Update readings/config endpoints and basic UI labels so mock data and legacy observations remain explicit.
+- [x] Inventory existing models, API, simulator, storage and twin tests; identify reusable code and old-only fields.
+- [x] Extend versioned schema with shallow/deep probe IDs/depth, BME280 values, relative solar signal, rain wetness, gauge distance/depth increment and quality, flow and cumulative volume, pump/relay state, connectivity and alert events. Preserve historical records and provenance.
+- [x] Simulate dry/wet layers, temperature cycles, sunlight, measured rain events, pump runs, expected/abnormal flow and missing/noisy/drifting sensors with reproducible seeds. Simulate gauge sampling and actuator state without physical GPIO.
+- [x] Update plot config for one zone, soil layer/root parameters, crop stage, area, water allowance, pump capacity and calibration; preserve existing configuration compatibility.
+- [x] Update readings/config endpoints and basic UI labels so mock data and legacy observations remain explicit.
 - **Acceptance:** Migration retains existing readings/config; repeatable mock irrigation sensor samples and pump/rain/flow events persist and can be consumed by the model. Existing tests pass or are intentionally updated.
+- **Local verification:** Schema 3 → 4 migration tested against seeded legacy settings, samples, weather cache and twin history. Ten unit tests passed, including all five existing twin tests. React production build and FastAPI ASGI smoke checks passed. New samples use contract 2 with nullable quality-marked readings, sample events and immutable run settings. Readings, events, pulse totals and gauge cadence are reproducible for a given run configuration and sequence. Collection timestamps use the actual clock. Stage 7 must consume the layer/rain/delivered-water data and handle missing/suspect measurements. See README for IDs and units.
+- **Board verification:** Deployed, database migration and new sample/event collection confirmed on `tommy`. Fault and rainfall scenarios verified by local automated tests.
+
+### Stage 6 follow-up — Raw hardware diagnostics
+
+- [x] Add proposed UNO Q pin map and raw STM32 input drivers for soil, sunlight, wetness, BME280, flow pulses, ultrasonic echo, OLED address detection and SIM800L AT probing.
+- [x] Reserve pump/gauge relays and buzzer without driving outputs; enumerate USB webcam nodes on Linux.
+- [x] Add versioned raw Bridge notification, frame validation, freshness and hardware diagnostics page. Keep raw telemetry independent of simulated and calibrated model inputs.
+- [x] Document proposed wiring, voltage compatibility, diagnostic statuses and first-connection workflow in [HARDWARE_DIAGNOSTICS.md](HARDWARE_DIAGNOSTICS.md).
+- [x] Local tests (12 total) and frontend build pass.
+- [x] Board firmware, live telemetry and diagnostics page verified on `tommy` on 2026-12-22. Deployed 21 hash-verified files, MCU GPIO readings and raw frames advancing at 2,000 ms, heartbeat connected and mock pipeline running. Disconnected input channels correctly show connection unverified/no response. Corrected the installed core's ultrasonic timeout behavior with a 25 ms microsecond-bounded measurement.
+- [ ] Individual peripheral connection tests await physical modules; verify against the proposed map and electrical interfaces before calibration or actuation.
 
 ### Stage 7 — Dual-depth digital twin and ET
 

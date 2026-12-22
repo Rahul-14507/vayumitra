@@ -12,7 +12,7 @@ const fields = [
   ['shallow_probe_depth_m', 'Shallow probe depth (m)', 'number'],
   ['deep_probe_depth_m', 'Deep probe depth (m)', 'number'],
   ['irrigation_capacity_l_per_hour', 'Irrigation capacity (L/h)', 'number'],
-  ['water_available_l', 'Available water (L)', 'number'],
+  ['water_available_l', 'Daily water allowance (L)', 'number'],
 ];
 
 const calibrationFields = [
@@ -145,7 +145,7 @@ function SimulatorEditor({ initial }) {
   }
 
   return <form onSubmit={save} className="field-form">
-    <p className="section-note">Mock pump cycles and fault scenarios generate observations without operating hardware. Changing scenario or calibration starts a new mock run.</p>
+    <p className="section-note">The irrigation controller drives simulated pump readings. Changing scenario or seed starts a new mock field; changing faults or connectivity keeps the current field state.</p>
     <div className="form-grid simulator-grid">
       <label>Scenario<select value={draft.profile} onChange={event => setDraft({ ...draft, profile: event.target.value })}>
         {Object.entries(profiles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}

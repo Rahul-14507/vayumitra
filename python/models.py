@@ -1,4 +1,5 @@
 from typing import Literal
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -73,6 +74,44 @@ class SimulatorConfig(BaseModel):
     sensor_fault: Literal["none", "missing", "noisy", "drifting"] = "none"
     fault_sensor: Literal["soil_moisture_shallow", "soil_moisture_deep", "air_temperature", "air_humidity", "air_pressure", "solar_intensity"] = "soil_moisture_shallow"
     connectivity: Literal["wifi", "mobile-data", "sms-only", "offline"] = "wifi"
+
+
+class IrrigationPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    profile: Literal["low-connectivity", "commercial"] = "low-connectivity"
+    commercial_mode: Literal["manual", "automatic"] = "manual"
+    window_start_minute: int = Field(default=0, ge=0, lt=1440)
+    window_end_minute: int = Field(default=0, ge=0, lt=1440)
+    max_runtime_seconds: int = Field(default=900, ge=10, le=7200)
+    min_rest_seconds: int = Field(default=60, ge=10, le=3600)
+    no_flow_timeout_seconds: int = Field(default=30, ge=10, le=300)
+
+    @property
+    def mode(self):
+        return "automatic" if self.profile == "low-connectivity" else self.commercial_mode
+
+
+class PolicyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    policy: IrrigationPolicy
+    confirm_mode_change: bool = False
+
+
+class PumpCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    command_id: str = Field(min_length=1, max_length=100)
+    action: Literal["start", "stop", "emergency-stop", "reset-fault"]
+    issued_at: datetime
+    expires_at: datetime
+
+    @model_validator(mode="after")
+    def validate_times(self):
+        if self.command_id.startswith("auto-"):
+            raise ValueError("Command identifier is reserved for the scheduler")
+        if self.issued_at.utcoffset() is None or self.expires_at.utcoffset() is None:
+            raise ValueError("Command timestamps must include a timezone")
+        return self
 
 
 class SensorReading(BaseModel):

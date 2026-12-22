@@ -2,6 +2,7 @@ import math
 import random
 
 from models import PlotConfig, SampleEvent, SensorReading, SimulatorConfig
+from twin import KC, RootZone
 
 
 SAMPLE_INTERVAL_SECONDS = 10
@@ -49,6 +50,39 @@ def flow_sample(plot, settings, step):
         events.append(event("flow_condition", label=condition, expected_l_min=round(expected, 6), measured_l_min=round(rate, 6)))
         if condition != "normal":
             events.append(event("alert", code="simulated_flow_fault", label=condition, delivery_status="simulated"))
+    return readings, events
+
+
+def controlled_flow_sample(plot, settings, step, control, field_state):
+    """Report the controller's actual mock interval rather than a canned pump cycle."""
+    seconds, pulses = control["seconds"], control["pulses"]
+    total = field_state.get("flow_total_pulses", 0) + pulses
+    field_state["flow_total_pulses"] = total
+    pump_on = seconds > 0
+    rate = pulses / plot.flow_pulses_per_litre * 60 / SAMPLE_INTERVAL_SECONDS
+    expected = plot.irrigation_capacity_l_per_hour / 60 * seconds / SAMPLE_INTERVAL_SECONDS
+    condition = "normal"
+    if pump_on and settings.flow_fault in ("low-flow", "no-flow", "high-flow"):
+        condition = settings.flow_fault
+    elif not pump_on and pulses > 0:
+        condition = "unexpected-flow"
+    readings = [
+        SensorReading(sensor_id="pump_on", value=int(pump_on), unit="boolean", quality="simulated"),
+        SensorReading(sensor_id="pump_relay_on", value=int(pump_on), unit="boolean", quality="simulated"),
+        SensorReading(sensor_id="flow_expected", value=round(expected, 6), unit="L/min", quality="simulated"),
+        SensorReading(sensor_id="flow_rate", value=round(rate, 6), unit="L/min", quality="simulated", raw_value=pulses, raw_unit="pulses"),
+        SensorReading(sensor_id="flow_interval_volume", value=round(pulses / plot.flow_pulses_per_litre, 6), unit="L", quality="simulated"),
+        SensorReading(sensor_id="flow_total_volume", value=round(total / plot.flow_pulses_per_litre, 6), unit="L", quality="simulated", raw_value=total, raw_unit="pulses"),
+    ]
+    events = []
+    if step == 0 or field_state.get("pump_on") != pump_on:
+        events.append(event("pump", state="on" if pump_on else "off", reason="controller_interval"))
+    if step == 0 or field_state.get("flow_condition") != condition:
+        events.append(event("flow_condition", label=condition, expected_l_min=round(expected, 6), measured_l_min=round(rate, 6)))
+        if condition != "normal":
+            events.append(event("alert", code="simulated_flow_fault", label=condition, delivery_status="simulated"))
+    field_state["pump_on"] = pump_on
+    field_state["flow_condition"] = condition
     return readings, events
 
 
@@ -101,7 +135,7 @@ def rain_sample(plot, settings, step):
     return readings, events
 
 
-def simulate_sample(plot: PlotConfig, settings: SimulatorConfig, step: int) -> tuple[list[SensorReading], list[SampleEvent]]:
+def simulate_sample(plot: PlotConfig, settings: SimulatorConfig, step: int, *, control=None, field_state=None) -> tuple[list[SensorReading], list[SampleEvent]]:
     """Reproduce a mock observation interval from its configuration, seed and sequence."""
     rng = random.Random(f"{settings.seed}:{settings.profile}:{step}")
     fault_rng = random.Random(f"{settings.seed}:{settings.fault_sensor}:{step}:fault")
@@ -134,11 +168,26 @@ def simulate_sample(plot: PlotConfig, settings: SimulatorConfig, step: int) -> t
         pressure = 1002
         sunlight *= 0.3
 
-    flow_readings, flow_events = flow_sample(plot, settings, step)
+    flow_readings, flow_events = (flow_sample(plot, settings, step) if control is None
+                                  else controlled_flow_sample(plot, settings, step, control, field_state))
     rain_readings, rain_events = rain_sample(plot, settings, step)
     delivered = next(reading.value for reading in flow_readings if reading.sensor_id == "flow_interval_volume")
     # Illustrative wetting response; the physical water balance is revised in Stage 7.
-    shallow += min(2, delivered / plot.area_m2 / (plot.root_depth_m * plot.shallow_layer_fraction * 10))
+    if control is None:
+        shallow += min(2, delivered / plot.area_m2 / (plot.root_depth_m * plot.shallow_layer_fraction * 10))
+    else:
+        root = RootZone(plot)
+        water = field_state.get("water_mm", root.from_vwc((shallow, deep)))
+        # Simulated rainfall arrives continuously; the bottle reports its increments periodically.
+        gauge_interval = plot.rain_sample_interval_seconds // SAMPLE_INTERVAL_SECONDS
+        phase = step % (6 * gauge_interval)
+        rain = 36 * SAMPLE_INTERVAL_SECONDS / 3600 if settings.profile == "heavy-rain" and 0 < phase <= 3 * gauge_interval else 0
+        daily_et0 = {"normal": 4, "dry": 5, "hot": 7, "heavy-rain": 2}[settings.profile]
+        et = daily_et0 * sunlight * math.pi / 24 * KC[plot.crop_stage] * SAMPLE_INTERVAL_SECONDS / 3600
+        irrigation = delivered / plot.area_m2 if control["seconds"] > 0 else 0
+        water, _, _, _ = root.step(water, rain, irrigation, et, hours=SAMPLE_INTERVAL_SECONDS / 3600)
+        field_state["water_mm"] = list(water)
+        shallow, deep = root.vwc(water)
 
     def reading(sensor_id, value, unit, lower, upper, depth=None, calibration=None):
         quality = "simulated"
@@ -176,12 +225,16 @@ def simulate_sample(plot: PlotConfig, settings: SimulatorConfig, step: int) -> t
         *flow_readings,
     ]
     events = [*rain_events, *flow_events]
-    if step == 0:
+    previous = field_state.get("settings", {}) if field_state is not None else {}
+    if step == 0 or (field_state is not None and previous.get("connectivity") != settings.connectivity):
         events.append(event("connectivity", mode=settings.connectivity,
                             weather_transport=settings.connectivity in ("wifi", "mobile-data"),
                             cellular=settings.connectivity in ("mobile-data", "sms-only")))
-        if settings.sensor_fault != "none":
-            events.append(event("sensor_fault", sensor_id=settings.fault_sensor, label=settings.sensor_fault))
+    if (step == 0 and settings.sensor_fault != "none") or (
+            field_state is not None and step > 0 and (previous.get("sensor_fault"), previous.get("fault_sensor")) != (settings.sensor_fault, settings.fault_sensor)):
+        events.append(event("sensor_fault", sensor_id=settings.fault_sensor, label=settings.sensor_fault))
+    if field_state is not None:
+        field_state["settings"] = settings.model_dump()
     return readings, events
 
 

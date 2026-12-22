@@ -293,6 +293,8 @@ Reference: [FAO-56 meteorological data and missing-input ET methods](https://www
 
 Simulate no irrigation, irrigate now, delay and split irrigation under the same initial state and weather assumptions. Compare stress/deficit, water use, expected rain, drainage and uncertainty. Reject infeasible schedules using configured water allowance, pump capacity, permitted windows, maximum run time and minimum off time. Rank feasible schedules by crop-water protection and water efficiency; report recommended start, duration, target litres/mm, reason, uncertainty and next-best option.
 
+Stage 8 implements a rolling 24-hour mock scheduler with a weighted score for baseline and dry/wet sensitivity cases, root-zone deficit, unmet ET, excess water, drainage/runoff and water used. The daily water allowance resets at midnight IST; validated actions respect operating windows and duration/rest limits. The current mock assumes full delivery to the field. Plans are refreshed every 30 seconds, expire after 90 seconds, and the controller executes the first due action before evaluating fresh measurements for later actions. Ongoing rain holds automatic watering. The simulated field responds to controller-driven flow and generates the same calibrated soil and meter observations consumed by the twin.
+
 Flow monitoring: calibrate pulses per litre; learn/define expected flow per pump state, allow startup transients, flag persistent low/no flow, high flow and unexpected flow with pump off. Potential leak/blockage/pump/sensor faults are ambiguous with one flow meter and no line-pressure sensor; ambient BME280 pressure is not irrigation line pressure. Report suspected anomaly and severity, not exact localization. Track delivered vs planned volume and flag discrepancy. Fault detection depends on meter placement and faults affecting measured flow.
 
 Use a mock pump/controller first. Validate relay fail-off on startup, maximum runtime, no-flow stop, manual emergency stop, stale command handling and restart behavior before real automatic actuation. Use simulated control until interlocks are tested. Water availability is configured/estimated; no tank-level sensor.
@@ -328,6 +330,8 @@ stateDiagram-v2
 ```
 
 Manual mode does not mean unrestricted runtime: MCU-enforced maximum safe runtime, no-flow/dry-run protection, electrical/relay safety, severe anomaly stop, and emergency stop override all run modes. MCU rejects duplicate, expired or unauthorized commands and returns actual relay state plus rejection/stop reason. Automatic target is measured delivered litres or bounded runtime; persist whether planned water was achieved. On reset, relay defaults off. After a Linux/Bridge failure, do not start an unvalidated new automatic run; an already accepted bounded run may finish only under MCU safety policy, otherwise safely stop. Validate this failure policy on the rig before unattended operation.
+
+The Stage 8 mock controller implements these software state transitions and persisted acknowledgements, bounded interval pulse accounting, budget/target stops, manual override, maximum runtime, minimum rest, no-flow/high-flow protective stops, policy confirmation and restart fail-off in Linux. Its endpoints control only the simulated field; the physical MCU pump controller and electrical safety validation remain Stage 12, and remote command authentication remains Stage 10.
 
 ### 7.3 Predictive decision lifecycle
 

@@ -158,7 +158,9 @@ class StorageTests(unittest.TestCase):
         missing = next(reading for reading in latest["readings"] if reading["sensor_id"] == settings.fault_sensor)
         self.assertIsNone(missing["value"])
         self.assertEqual(missing["quality"], "missing")
-        self.assertIn("flow_condition", [event["event_type"] for event in latest["events"]])
+        self.assertEqual(next(reading["value"] for reading in latest["readings"] if reading["sensor_id"] == "pump_on"), 0)
+        initial = self.storage.get_samples(4)[-1]
+        self.assertIn("flow_condition", [event["event_type"] for event in initial["events"]])
         run = self.storage.get_simulation_run(run_id)
         self.assertEqual(run["simulator_config"]["flow_fault"], "no-flow")
 

@@ -100,6 +100,22 @@ th { color: #64736a; font-weight: 600; }
 .hardware-pins { font-size: 0.85rem; margin-bottom: 1rem; color: #42564b; }
 .hardware-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .hardware-note { font-size: 0.85rem; margin-top: 1rem; margin-bottom: 0; }
+.irrigation-plan { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid #e1e7dd; }
+.irrigation-plan h3 { margin: 0; font-size: 1.05rem; }
+.irrigation-note { margin-top: 0.8rem; }
+.irrigation-confirm { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.8rem; }
+.selected-schedule { background: #edf5e9; font-weight: 600; }
+.emergency-button { background: #a83a31; color: white; border: 1px solid #a83a31; border-radius: 0.55rem; padding: 0.7rem 1rem; font-weight: 650; cursor: pointer; }
+.emergency-button:disabled { opacity: 0.6; cursor: default; }
+.flow-chart { display: flex; height: 112px; gap: 4px; padding: 4px; margin-top: 1.25rem; border-bottom: 1px solid #dce5d8; background: #f8faf7; }
+.flow-chart-column { position: relative; flex: 1; min-width: 0; }
+.flow-bar { position: absolute; left: 0; right: 0; bottom: 0; min-height: 2px; background: #54866b; border-radius: 3px 3px 0 0; }
+.flow-bar-warning { background: #c38439; }
+.flow-bar-missing { background: repeating-linear-gradient(135deg, #eceee9 0, #eceee9 5px, #cbd7ce 5px, #cbd7ce 7px); }
+.flow-expected { position: absolute; left: 0; right: 0; height: 2px; background: #23362e; opacity: 0.85; }
+.flow-incidents { display: grid; gap: 0.75rem; margin-top: 1rem; }
+.flow-incident { border: 1px solid #e1e7dd; border-radius: 0.65rem; padding: 0.85rem; }
+.flow-incident-metrics { margin-top: 0.7rem; }
 
 @media (max-width: 780px) {
   .hardware-grid { grid-template-columns: 1fr; }

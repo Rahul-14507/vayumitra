@@ -83,6 +83,7 @@ function RootState({ model }) {
       <div className="metric"><dt>Current deficit below stress threshold</dt><dd>{formatNumber(state.deficit_to_threshold_mm, 2)} mm</dd></div>
       <div className="metric"><dt>Measured rain since anchor</dt><dd>{formatNumber(state.measured_rain_mm, 2)} mm</dd></div>
       <div className="metric"><dt>Metered irrigation since anchor</dt><dd>{formatNumber(state.metered_irrigation_l, 1)} L</dd></div>
+      <div className="metric"><dt>Estimated applied water since anchor</dt><dd>{formatNumber(state.estimated_applied_irrigation_l, 1)} L</dd><small>{formatNumber(state.unverified_excess_irrigation_l, 1)} L unverified excess</small></div>
       <div className="metric"><dt>Local reference ET</dt><dd>{formatNumber(climate.daily_et0_mm, 2)} mm/day</dd><small>{methods[climate.method] ?? climate.method}</small></div>
       <div className="metric"><dt>Root-state confidence</dt><dd>{state.confidence}</dd><small>{climate.temperature_hours} hourly temperature observations</small></div>
     </dl>

@@ -107,10 +107,16 @@ class RainGauge:
 
 
 def delivered_volume(sample, readings, previous, previous_readings):
-    """Use actual meter volume only while the pump is reported running."""
+    """Return metered pump-on litres, estimated applied litres and uncertainty."""
+    flow = sample.get("flow")
+    if flow:
+        uncertain = flow["meter_quality"] != "valid" or flow["observed_condition"] not in ("normal", "insufficient-resolution")
+        if not flow["pump_on"]:
+            return 0.0, 0.0, uncertain
+        return flow["metered_l"] or 0.0, flow["estimated_applied_l"] or 0.0, uncertain
     pump = observed(readings, "pump_on")
     if pump != 1:
-        return 0.0, pump is None or (observed(readings, "flow_rate") or 0) > 0
+        return 0.0, 0.0, pump is None or (observed(readings, "flow_rate") or 0) > 0
     volume = observed(readings, "flow_interval_volume")
     if volume is None:
         total = observed(readings, "flow_total_volume")
@@ -125,12 +131,15 @@ def delivered_volume(sample, readings, previous, previous_readings):
             if rate is not None and contiguous:
                 volume = rate * interval / 60
     if volume is None:
-        return 0.0, True
-    # Count observed water, but expose uncertainty if the actual rate deviates from the nominal.
+        return 0.0, 0.0, True
+    # Historic pump-on flow is still counted. A high-flow surplus is uncertain.
     measured = observed(readings, "flow_rate")
     expected = observed(readings, "flow_expected")
     unusual = measured is not None and expected is not None and expected > 0 and abs(measured - expected) > expected * 0.25
-    return volume, unusual
+    applied = volume
+    if unusual and measured > expected and sample.get("interval_seconds"):
+        applied = min(volume, expected * sample["interval_seconds"] / 60)
+    return volume, applied, unusual
 
 
 def relevant_samples(sample, history):

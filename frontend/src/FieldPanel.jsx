@@ -12,7 +12,7 @@ const fields = [
   ['shallow_probe_depth_m', 'Shallow probe depth (m)', 'number'],
   ['deep_probe_depth_m', 'Deep probe depth (m)', 'number'],
   ['irrigation_capacity_l_per_hour', 'Irrigation capacity (L/h)', 'number'],
-  ['water_available_l', 'Available water (L)', 'number'],
+  ['water_available_l', 'Daily water allowance (L)', 'number'],
 ];
 
 const calibrationFields = [
@@ -134,8 +134,8 @@ function SimulatorEditor({ initial }) {
     setSaving(true);
     setMessage('');
     try {
-      const { profile, seed, enabled, flow_fault, sensor_fault, fault_sensor, connectivity } = draft;
-      setDraft(await api('simulator', { profile, seed: Number(seed), enabled, flow_fault, sensor_fault, fault_sensor, connectivity }));
+      const { profile, seed, enabled, flow_fault, flow_meter_fault, sensor_fault, fault_sensor, connectivity } = draft;
+      setDraft(await api('simulator', { profile, seed: Number(seed), enabled, flow_fault, flow_meter_fault, sensor_fault, fault_sensor, connectivity }));
       setMessage('Simulator settings saved.');
     } catch (error) {
       setMessage(error.message);
@@ -145,14 +145,17 @@ function SimulatorEditor({ initial }) {
   }
 
   return <form onSubmit={save} className="field-form">
-    <p className="section-note">Mock pump cycles and fault scenarios generate observations without operating hardware. Changing scenario or calibration starts a new mock run.</p>
+    <p className="section-note">The irrigation controller drives simulated pump readings. Changing scenario or seed starts a new mock field; changing faults or connectivity keeps the current field state.</p>
     <div className="form-grid simulator-grid">
       <label>Scenario<select value={draft.profile} onChange={event => setDraft({ ...draft, profile: event.target.value })}>
         {Object.entries(profiles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select></label>
       <label>Random seed<input type="number" min="0" max="2147483647" required value={draft.seed} onChange={event => setDraft({ ...draft, seed: event.target.value })} /></label>
       <label>Flow condition<select value={draft.flow_fault} onChange={event => setDraft({ ...draft, flow_fault: event.target.value })}>
-        {['none', 'low-flow', 'no-flow', 'high-flow', 'unexpected-flow'].map(value => <option key={value}>{value}</option>)}
+        {['none', 'startup-transient', 'low-flow', 'no-flow', 'moderate-high-flow', 'high-flow', 'unexpected-flow'].map(value => <option key={value}>{value}</option>)}
+      </select></label>
+      <label>Flow meter fault<select value={draft.flow_meter_fault ?? 'none'} onChange={event => setDraft({ ...draft, flow_meter_fault: event.target.value })}>
+        {['none', 'missing', 'stuck', 'noisy'].map(value => <option key={value}>{value}</option>)}
       </select></label>
       <label>Sensor fault<select value={draft.sensor_fault} onChange={event => setDraft({ ...draft, sensor_fault: event.target.value })}>
         {['none', 'missing', 'noisy', 'drifting'].map(value => <option key={value}>{value}</option>)}

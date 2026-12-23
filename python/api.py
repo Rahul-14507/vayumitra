@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,11 +10,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from runtime_status import RuntimeStatus
-from models import PlotConfig, SimulatorConfig, WeatherLocation
+from models import PlotConfig, PolicyUpdate, PumpCommand, SimulatorConfig, WeatherLocation
 from simulator import SAMPLE_INTERVAL_SECONDS
 from storage import Storage
 from weather import WeatherService, indian_region, utc_now
 from twin import build_twin
+from irrigation import build_schedule
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -22,6 +24,29 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAPI:
     storage = storage or Storage.default()
     weather = WeatherService(storage)
+    scheduler_lock = threading.Lock()
+
+    def calculate_schedule():
+        if not scheduler_lock.acquire(blocking=False):
+            return None
+        try:
+            now = utc_now()
+            policy, state, run_id, settings = storage.get_schedule_context()
+            plot, samples, hourly = storage.get_twin_inputs(now)
+            twin = build_twin(plot, samples[0] if samples else None, weather.snapshot(), now, history=samples, hourly=hourly)
+            plan = build_schedule(plot, twin, policy, state, now)
+            layers = twin.get("root_state", {}).get("layers", [])
+            flow_health = storage.get_flow_health()
+            plan["flow_health"] = flow_health
+            plan["automatic_eligible"] = bool(settings.enabled and twin.get("initial_source") == "mock"
+                and twin.get("sample_age_seconds", 999) <= 45 and any(layer["input_quality"] == "usable" for layer in layers)
+                and flow_health["start_ready"] and not flow_health["kind"] and not state["fault"])
+            if flow_health["kind"]:
+                plan["confidence"] = "low"
+                plan["reason"] = f"{plan['reason']} Automatic starts are held while the flow anomaly is active."
+            return storage.save_schedule(plan, state["revision"], run_id)
+        finally:
+            scheduler_lock.release()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -50,12 +75,24 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
                 except TimeoutError:
                     pass
 
-        tasks = [asyncio.create_task(collect()), asyncio.create_task(refresh_weather())]
+        async def schedule_irrigation():
+            while not stop.is_set():
+                try:
+                    await asyncio.to_thread(calculate_schedule)
+                except Exception:
+                    logging.getLogger(__name__).exception("Irrigation schedule calculation failed")
+                try:
+                    await asyncio.wait_for(stop.wait(), 30)
+                except TimeoutError:
+                    pass
+
+        tasks = [asyncio.create_task(collect()), asyncio.create_task(refresh_weather()), asyncio.create_task(schedule_irrigation())]
         try:
             yield
         finally:
             stop.set()
             await asyncio.gather(*tasks)
+            await asyncio.to_thread(storage.fail_off)
 
     app = FastAPI(title="Vayumitra", version="0.1.0", lifespan=lifespan)
 
@@ -139,6 +176,35 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
     def readings(response: Response, limit: int = Query(default=24, ge=1, le=500)):
         response.headers["Cache-Control"] = "no-store"
         return {"samples": storage.get_samples(limit)}
+
+    @app.get("/api/irrigation")
+    def irrigation_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return storage.get_irrigation_status()
+
+    @app.get("/api/flow")
+    def flow_status(response: Response, limit: int = Query(default=60, ge=1, le=200)):
+        response.headers["Cache-Control"] = "no-store"
+        return storage.get_flow_status(limit)
+
+    @app.post("/api/irrigation/recalculate")
+    def recalculate_irrigation():
+        calculate_schedule()
+        return storage.get_irrigation_status()
+
+    @app.put("/api/irrigation/policy")
+    def irrigation_policy(update: PolicyUpdate):
+        try:
+            return storage.update_irrigation_policy(update)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+
+    @app.post("/api/irrigation/commands")
+    def irrigation_command(request: PumpCommand):
+        try:
+            return storage.pump_command(request)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
 
     @app.get("/hardware", include_in_schema=False)
     @app.get("/", include_in_schema=False)

@@ -29,6 +29,8 @@ class RawFrame(BaseModel):
     bme_humidity: int = Field(ge=-1, le=65535)
     oled_address: Literal[0, 0x3C, 0x3D]
     modem_reply: Literal[0, 1]
+    dht_temperature: int = Field(ge=-1, le=100)
+    dht_humidity: int = Field(ge=-1, le=100)
 
 
 FRAME_STALE_SECONDS = 8
@@ -122,12 +124,27 @@ class HardwareDiagnostics:
         add("bme280", "BME280", "SDA (D20) / SCL (D21)",
             "detected" if bme_ready else "initializing" if bme_detected else "no_response", bme_metrics,
             "Chip ID 0x60 is checked; raw registers require factory compensation before use as weather measurements.")
+        dht_ready = bool(frame and not bme_detected and frame.dht_temperature >= 0 and frame.dht_humidity >= 0)
+        dht_status = "standby" if bme_detected else "detected" if dht_ready else "no_response"
+        dht_note = (
+            "BME280 is active; DHT11 fallback is not polled."
+            if bme_detected
+            else "Temporary DHT11 fallback active while BME280 is unavailable."
+            if dht_ready
+            else "Temporary DHT11 fallback on D3; no valid checksum frame received."
+        )
+        add("dht11", "DHT11 (temporary fallback)", "D3", dht_status,
+            (metric("Temperature", frame.dht_temperature if dht_ready else None, "°C"),
+             metric("Humidity", frame.dht_humidity if dht_ready else None, "% RH")),
+            dht_note)
         add("oled", "OLED", "SDA (D20) / SCL (D21)", "signal" if frame and frame.oled_address else "no_response",
             (metric("I²C address", hex(frame.oled_address) if frame and frame.oled_address else None, ""),),
             "Address acknowledgement only; display controller and pixels are not verified.")
+        sim_apn = os.getenv("SIM_APN", "www").strip() or "www"
         add("sim800l", "SIM800L modem", "D0 (RX), D1 (TX)",
             "signal" if frame and frame.modem_reply else "no_response",
-            (metric("AT response", "OK" if frame and frame.modem_reply else None, ""),),
+            (metric("AT response", "OK" if frame and frame.modem_reply else None, ""),
+             metric("APN", sim_apn, "")),
             "UART check at 9600 baud; registration and cellular service are tested later.")
         for device_id, name, pins in (
             ("pump", "Pump and pump relay", "D7"),

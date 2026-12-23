@@ -13,6 +13,7 @@ These assignments assume the common analogue soil probes, analogue/digital raind
 | Solar cell | A2 through verified ADC conditioning | 12-bit ADC, 0–4095 |
 | Raindrop module | A3 (AO), D4 (DO) | Raw ADC counts and digital input level |
 | BME280 | SDA (D20), SCL (D21), I²C address 0x76 or 0x77 | Chip ID checked, temperature/pressure/humidity ADC registers |
+| DHT11 (temporary fallback) | D3 (DATA, 3.3 V with pull-up) | Temperature (°C) and humidity (% RH) when BME280 is unavailable |
 | 1.3-inch I²C OLED | Shared SDA (D20), SCL (D21), 0x3C or 0x3D | Address acknowledgement |
 | Flow sensor | D2, conditioned pulse signal | Falling-edge pulse count per interval and total since MCU boot |
 | Ultrasonic rain gauge | D5 TRIG, D6 ECHO through suitable conditioning | Echo duration in microseconds, bounded timeout |

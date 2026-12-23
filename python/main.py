@@ -19,13 +19,9 @@ def main():
         runtime.record_heartbeat(counter, uptime_ms)
         print(f"[MCU -> Python] Heartbeat {counter}, uptime={uptime_ms} ms", flush=True)
 
-    def receive_hardware(version, frame_sequence, uptime_ms, interval_ms, shallow_adc, deep_adc, solar_adc,
-                         rain_adc, rain_digital, flow_pulses, flow_total, echo_us, bme_address,
-                         bme_temperature, bme_pressure, bme_humidity, oled_address, modem_reply):
+    def receive_hardware(*values):
         try:
-            runtime.hardware.record(version, frame_sequence, uptime_ms, interval_ms, shallow_adc, deep_adc,
-                                    solar_adc, rain_adc, rain_digital, flow_pulses, flow_total, echo_us,
-                                    bme_address, bme_temperature, bme_pressure, bme_humidity, oled_address, modem_reply)
+            runtime.hardware.record(*values)
         except ValueError as error:
             print(f"[Hardware] Rejected raw frame: {error}", flush=True)
 

@@ -17,10 +17,12 @@ constexpr int ULTRASONIC_ECHO_PIN = 6;
 constexpr int PUMP_RELAY_PIN = 7;
 constexpr int GAUGE_RELAY_PIN = 8;
 constexpr int BUZZER_PIN = 9;
+constexpr int DHT11_PIN = 3;  // Temporary fallback when BME280 is unavailable.
 constexpr unsigned long SAMPLE_MS = 2000;
 constexpr unsigned long MODEM_POLL_MS = 5000;
 constexpr unsigned long MODEM_TIMEOUT_MS = 12000;
 constexpr unsigned long MODEM_BAUD = 9600;
+constexpr const char *SIM_APN = "www";  // Vi (Vodafone Idea) 2G GPRS APN.
 constexpr uint8_t FRAME_VERSION = 1;
 
 volatile uint32_t flowPulses = 0;
@@ -30,6 +32,7 @@ unsigned long lastSample = 0;
 unsigned long lastModemPoll = 0;
 unsigned long lastModemReply = 0;
 bool modemReplied = false;
+bool modemApnConfigured = false;
 char modemLine[32] = {};
 size_t modemLineLength = 0;
 uint8_t bmeAddress = 0;
@@ -109,6 +112,12 @@ void updateModem(unsigned long now) {
       if (strcmp(modemLine, "OK") == 0) {
         modemReplied = true;
         lastModemReply = now;
+        if (!modemApnConfigured) {
+          modemApnConfigured = true;
+          Serial1.print("AT+CGDCONT=1,\"IP\",\"");
+          Serial1.print(SIM_APN);
+          Serial1.print("\"\r");
+        }
       }
       modemLineLength = 0;
     } else if (modemLineLength < sizeof(modemLine) - 1) {
@@ -137,6 +146,7 @@ void begin() {
   pinMode(PUMP_RELAY_PIN, INPUT);
   pinMode(GAUGE_RELAY_PIN, INPUT);
   pinMode(BUZZER_PIN, INPUT);
+  pinMode(DHT11_PIN, INPUT_PULLUP);
   Wire.begin();  // UNO Q I2C2: dedicated SDA (D20) and SCL (D21) header pins.
   Serial1.begin(MODEM_BAUD);
 }
@@ -168,6 +178,63 @@ uint32_t measureEcho() {
   return uint32_t(micros() - rising);
 }
 
+bool waitForLevel(int pin, int level, uint32_t timeoutUs) {
+  const uint32_t started = micros();
+  while (digitalRead(pin) != level) {
+    if (uint32_t(micros() - started) >= timeoutUs) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void readDht11(int32_t &temperature, int32_t &humidity) {
+  temperature = -1;
+  humidity = -1;
+  uint8_t data[5] = {0, 0, 0, 0, 0};
+
+  pinMode(DHT11_PIN, OUTPUT);
+  digitalWrite(DHT11_PIN, LOW);
+  delay(20);
+  noInterrupts();
+  digitalWrite(DHT11_PIN, HIGH);
+  delayMicroseconds(30);
+  pinMode(DHT11_PIN, INPUT_PULLUP);
+
+  bool ok = waitForLevel(DHT11_PIN, LOW, 100) &&
+            waitForLevel(DHT11_PIN, HIGH, 100) &&
+            waitForLevel(DHT11_PIN, LOW, 100);
+
+  for (int i = 0; ok && i < 40; ++i) {
+    if (!waitForLevel(DHT11_PIN, HIGH, 100)) {
+      ok = false;
+      break;
+    }
+    const uint32_t highStart = micros();
+    if (!waitForLevel(DHT11_PIN, LOW, 100)) {
+      ok = false;
+      break;
+    }
+    const uint32_t highUs = uint32_t(micros() - highStart);
+    data[i / 8] <<= 1;
+    if (highUs > 40) {
+      data[i / 8] |= 1;
+    }
+  }
+  interrupts();
+
+  if (!ok) {
+    return;
+  }
+
+  const uint8_t checksum = uint8_t(data[0] + data[1] + data[2] + data[3]);
+  if (data[4] != checksum) {
+    return;
+  }
+  humidity = data[0];
+  temperature = data[2];
+}
+
 void update(unsigned long now) {
   updateModem(now);
   if (now - lastSample < SAMPLE_MS) {
@@ -178,16 +245,22 @@ void update(unsigned long now) {
   uint32_t echoUs = measureEcho();
   int32_t bmeTemperature, bmePressure, bmeHumidity;
   readBme(bmeTemperature, bmePressure, bmeHumidity);
+  int32_t dhtTemperature = -1;
+  int32_t dhtHumidity = -1;
+  if (bmeAddress == 0) {
+    readDht11(dhtTemperature, dhtHumidity);
+  }
   uint8_t oledAddress = i2cAck(0x3C) ? 0x3C : (i2cAck(0x3D) ? 0x3D : 0);
   uint32_t total = flowPulses; // A single aligned 32-bit read on STM32.
   uint32_t delta = total - previousFlowPulses;
   previousFlowPulses = total;
 
-  // One coherent raw frame. Negative BME values and zero echo signal unavailable data.
+  // One coherent raw frame. Negative BME/DHT values and zero echo signal unavailable data.
   Bridge.notify("hardware_raw", FRAME_VERSION, ++sequence, uint32_t(now), uint32_t(interval),
                 analogRead(SHALLOW_PIN), analogRead(DEEP_PIN), analogRead(SOLAR_PIN),
                 analogRead(RAIN_ANALOG_PIN), digitalRead(RAIN_DIGITAL_PIN) == HIGH ? 1 : 0, delta, total,
                 uint32_t(echoUs), bmeAddress, bmeTemperature, bmePressure, bmeHumidity,
-                oledAddress, modemReplied && now - lastModemReply <= MODEM_TIMEOUT_MS ? 1 : 0);
+                oledAddress, modemReplied && now - lastModemReply <= MODEM_TIMEOUT_MS ? 1 : 0,
+                dhtTemperature, dhtHumidity);
 }
 } // namespace HardwareDiagnostics

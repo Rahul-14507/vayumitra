@@ -8,12 +8,13 @@ from pathlib import Path
 from models import IrrigationPolicy, PlotConfig, SensorReading, SimulatorConfig
 from simulator import SAMPLE_INTERVAL_SECONDS, event, simulate_sample
 import pump_control as pump
+import flow_storage as flow
 from weather import parse_time
 from twin_et import IST
 
 
 PLOT_ID = 1
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SENSOR_CONTRACT_VERSION = 2
 
 
@@ -120,8 +121,12 @@ class Storage:
                 # Do not mix the old fixed-cycle mock flow with controller-driven samples.
                 db.execute("UPDATE simulator SET step = 0, run_id = NULL")
                 db.execute("PRAGMA user_version = 5")
+            if version < 6:
+                flow.initialize_schema(db)
+                db.execute("PRAGMA user_version = 6")
             db.execute("INSERT OR IGNORE INTO plots VALUES (?, ?)", (PLOT_ID, PlotConfig().model_dump_json()))
             db.execute("INSERT OR IGNORE INTO simulator(plot_id, config, step) VALUES (?, ?, 0)", (PLOT_ID, SimulatorConfig().model_dump_json()))
+            flow.ensure_monitor(db, PLOT_ID)
             now = datetime.now(timezone.utc)
             db.execute("INSERT OR IGNORE INTO irrigation_control VALUES (?, ?, ?)",
                        (PLOT_ID, IrrigationPolicy().model_dump_json(), json.dumps(pump.new_state(now))))
@@ -211,6 +216,8 @@ class Storage:
             runs = [json.loads(row["result"]) for row in db.execute("SELECT result FROM pump_runs ORDER BY ended_at DESC, id DESC LIMIT 20")]
             commands = [json.loads(row["result"]) for row in db.execute("SELECT result FROM pump_commands ORDER BY recorded_at DESC, command_id DESC LIMIT 20")]
             fresh = self._sample_fresh(db, simulator["run_id"], now)
+            flow_ready = flow.current_start_allowed(db, PLOT_ID)
+            flow_health = flow.monitor_state(db, PLOT_ID)
             rain = db.execute("""SELECT r.value FROM samples s JOIN readings r ON r.sample_id = s.id
                 WHERE s.run_id = ? AND r.sensor_id = 'rain_detected' AND r.quality IN ('valid', 'simulated')
                 ORDER BY s.id DESC LIMIT 1""", (simulator["run_id"],)).fetchone()
@@ -223,6 +230,10 @@ class Storage:
                 start_hold = "Manual mode; recommendations are advisory."
             elif not settings.enabled or not fresh:
                 start_hold = "Waiting for fresh simulated sensor readings."
+            elif not flow_ready:
+                start_hold = "Waiting for a valid meter reading and safe pump-off flow."
+            elif flow_health["active_kind"]:
+                start_hold = "A flow anomaly is active; automatic starts are held."
             elif rain and rain[0] == 1:
                 start_hold = "Automatic watering held while rain is detected."
             elif not valid:
@@ -241,6 +252,7 @@ class Storage:
                 "used_l": round(used, 6), "daily_allowance_l": plot.water_available_l,
                 "remaining_l": round(max(0, plot.water_available_l - used), 6),
                 "simulator_enabled": settings.enabled, "samples_fresh": fresh,
+                "flow_start_ready": flow_ready,
                 "plan": plan, "plan_valid": valid, "automatic_hold": start_hold, "recent_runs": runs, "recent_commands": commands}
 
     def update_irrigation_policy(self, update, now=None):
@@ -275,7 +287,10 @@ class Storage:
             simulator = db.execute("SELECT run_id, config FROM simulator WHERE plot_id = ?", (PLOT_ID,)).fetchone()
             settings = SimulatorConfig.model_validate_json(simulator["config"])
             fresh = self._sample_fresh(db, simulator["run_id"], now)
-            accepted, reason, run = pump.command(state, policy, plot, settings, request, now, fresh)
+            accepted, reason, run = pump.command(state, policy, plot, settings, request, now, fresh,
+                flow_start_ready=flow.current_start_allowed(db, PLOT_ID),
+                flow_reset_ready=flow.reset_allowed(db, PLOT_ID, state["fault"]) and
+                (fresh or state["fault"] not in ("unexpected-flow", "meter-unavailable")))
             self._finish_run(db, run)
             result = {"command_id": request.command_id, "action": request.action, "accepted": accepted,
                       "reason": reason, "phase": pump.phase(state), "recorded_at": now.isoformat()}
@@ -291,6 +306,20 @@ class Storage:
             if state["active_run"]:
                 self._finish_run(db, pump.stop(state, datetime.now(timezone.utc), "app-shutdown", fault=True))
                 self._save_control(db, policy, state)
+
+    def get_flow_status(self, limit=60, now=None):
+        now = now or datetime.now(timezone.utc)
+        with self.connection() as db:
+            db.execute("BEGIN")
+            _, state = self._control(db)
+            plot = PlotConfig.model_validate_json(db.execute("SELECT config FROM plots WHERE id = ?", (PLOT_ID,)).fetchone()[0])
+            return flow.report(db, PLOT_ID, now, plot, state, limit)
+
+    def get_flow_health(self):
+        with self.connection() as db:
+            state = flow.monitor_state(db, PLOT_ID)
+            return {"kind": state["active_kind"], "severity": state["active_severity"],
+                    "start_ready": flow.current_start_allowed(db, PLOT_ID)}
 
     def get_plot(self):
         with self.connection() as db:
@@ -357,6 +386,10 @@ class Storage:
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        [(sample_id, reading.sensor_id, reading.value, reading.unit, reading.quality,
                          reading.depth_m, reading.raw_value, reading.raw_unit, reading.quality_reason) for reading in readings])
+        self._append_events(db, sample_id, events)
+        return sample_id
+
+    def _append_events(self, db, sample_id, events):
         db.executemany("INSERT INTO sample_events(sample_id, event_type, details) VALUES (?, ?, ?)",
                        [(sample_id, item.event_type, json.dumps(item.details, allow_nan=False)) for item in events])
 
@@ -386,17 +419,35 @@ class Storage:
                 ORDER BY s.id DESC LIMIT 1""", (run_id,)).fetchone()
             if state["active_run"] and state["active_run"]["mode"] == "auto" and last_rain and last_rain[0] == 1:
                 self._finish_run(db, pump.stop(state, now, "rain-detected"))
-            control, finished = pump.interval(state, policy, plot, settings, now)
+            control, finished = pump.interval(state, policy, plot, settings, now, step)
             readings, events = simulate_sample(plot, settings, step, control=control, field_state=field_state)
             if finished:
                 self._finish_run(db, finished)
                 events.append(event("pump", state="off", reason=finished["stop_reason"], run_id=finished["id"],
                                     delivered_l=round(finished["delivered_l"], 6)))
+            sample_id = self._insert_sample(db, readings, source="mock", observed_at=now, profile=settings.profile, sequence=step,
+                                interval_seconds=SAMPLE_INTERVAL_SECONDS, run_id=run_id, events=events,
+                                simulator_config=settings.model_dump_json())
+            observation, alerts, protect = flow.record_window(db, PLOT_ID, run_id, sample_id, now, plot, policy, control,
+                finished["stop_reason"] if finished else None)
+            events = [event("alert", **alert) for alert in alerts]
+            if protect:
+                action = "already-locked"
+                if finished and finished["stop_reason"] == observation["confirmed_condition"]:
+                    action = "pump-stopped"
+                elif not state["fault"]:
+                    stopped = pump.stop(state, now, observation["confirmed_condition"], fault=True)
+                    self._finish_run(db, stopped)
+                    action = "pump-stopped" if stopped else "controller-locked"
+                    events.append(event("pump", state="off", reason=observation["confirmed_condition"],
+                                        run_id=stopped["id"] if stopped else None, incident_id=observation["incident_id"]))
+                flow.mark_protection(db, observation["incident_id"], action)
             plan = self._active_plan(db, state, run_id)
             wet = any(reading.sensor_id == "rain_detected" and reading.value == 1 for reading in readings)
             soil_available = any(reading.sensor_id in ("soil_moisture_shallow", "soil_moisture_deep") and
                                  reading.quality in ("valid", "simulated") and reading.value is not None for reading in readings)
-            if plan and not wet and soil_available and (now - parse_time(plan.get("sample_at", plan["generated_at"]))).total_seconds() <= 60:
+            flow_ready = observation["meter_quality"] == "valid" and observation["observed_condition"] != "unexpected-flow"
+            if plan and not wet and soil_available and flow_ready and observation["incident_id"] is None and (now - parse_time(plan.get("sample_at", plan["generated_at"]))).total_seconds() <= 60:
                 command_id = pump.auto_start(state, policy, plot, settings, now, True, plan)
                 if command_id:
                     ack = {"command_id": command_id, "action": "start", "accepted": True, "reason": "auto-start", "phase": pump.phase(state),
@@ -405,9 +456,7 @@ class Storage:
                                (command_id, now.isoformat(), json.dumps({"action": "start", "plan_id": plan["id"], "source": "scheduler"}),
                                 json.dumps(ack)))
                     events.append(event("pump", state="on", reason="auto-start", run_id=command_id, plan_id=plan["id"]))
-            self._insert_sample(db, readings, source="mock", observed_at=now, profile=settings.profile, sequence=step,
-                                interval_seconds=SAMPLE_INTERVAL_SECONDS, run_id=run_id, events=events,
-                                simulator_config=settings.model_dump_json())
+            self._append_events(db, sample_id, events)
             db.execute("UPDATE simulator SET step = step + 1, run_id = ?, field_state = ? WHERE plot_id = ?",
                        (run_id, json.dumps(field_state, allow_nan=False), PLOT_ID))
             self._save_control(db, policy, state)
@@ -439,6 +488,8 @@ class Storage:
             placeholders = ", ".join("?" for _ in samples)
             for row in db.execute(f"SELECT * FROM sample_events WHERE sample_id IN ({placeholders}) ORDER BY id", tuple(samples)):
                 samples[row["sample_id"]]["events"].append({"id": row["id"], "event_type": row["event_type"], "details": json.loads(row["details"])})
+            for row in db.execute(f"SELECT sample_id, observation FROM flow_windows WHERE sample_id IN ({placeholders})", tuple(samples)):
+                samples[row["sample_id"]]["flow"] = json.loads(row["observation"])
         return list(samples.values())
 
     def get_twin_inputs(self, now):

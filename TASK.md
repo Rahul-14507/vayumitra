@@ -6,7 +6,7 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 ## Current milestone
 
-**Next: Stage 9 — flow monitoring, anomaly detection and water accounting.** Stage 8's predictive scheduler and mock pump controller are implemented, locally tested and verified in simulation on the UNO Q. Broader flow anomaly detection, physical control, visual crop analysis and communication services remain pending.
+**Next: Stage 10 — connectivity, SMS/call alerts and local feedback.** Stage 9 flow monitoring, anomaly detection and water accounting are implemented and verified on the UNO Q in simulation. Physical control, visual crop analysis, communications and hardware validation remain pending.
 
 - Entire application runs on the UNO Q; Windows Git repository is source of truth. Develop and test software with simulation first; integrate physical hardware in Stage 12.
 - Retain tomato/loam and Wadule, Maharashtra as illustrative defaults pending confirmation; one zone only. Keep both weather providers and existing data/cache semantics.
@@ -27,7 +27,7 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 ### Existing deployment verification
 
-- Board hostname: tommy; USB ADB serial: 3423477701; app ID: user:vayumitra; board path: /home/arduino/ArduinoApps/vayumitra. Latest observed Wi-Fi address: http://192.168.1.9:8000 (may change; phone access to this address was not checked). App Lab 0.13.0, Arduino Zephyr 1.1.0, RouterBridge 0.4.4 and LED Matrix 0.1.3 observed.
+- Current board hostname `Pandu`, USB ADB serial `2325268033`, app ID `user:vayumitra`, board path `/home/arduino/ArduinoApps/vayumitra`. Latest observed Wi-Fi address http://10.124.161.87:8000 (may change). On 2026-12-23, 27 hash-verified files were deployed and live raw pin telemetry, Bridge, dashboard and simulator flow stream passed verification. Previous board `tommy` had serial `3423477701`. Arduino Zephyr 1.1.0, RouterBridge 0.4.4 and LED Matrix 0.1.3 observed on Pandu.
 - Stage 3 verified seeded seven-observation samples, data persistence and configuration on board. Old schema includes legacy soil-temperature and rainfall fields; keep history, migrate instead of deleting.
 - Stage 4 verified 72-hour live forecasts for Wadule (18.9376, 74.3871) from both providers, separate SQLite caches and Google hourly expiry; provider valid times may differ by 30 minutes in India. API key remains ignored/local, not exposed to frontend.
 - Stage 5 passed five automated hand-case, mass-balance, ET units, rainfall alignment and dual-provider comparison tests. Deployed 18 files, schema 3 retained 1,098 sensor samples, two comparable 69-hour model runs and approximately 9.14/9.12 mm crop ET. At that milestone the engine used averaged mock soil observations and forecast-only ET.
@@ -42,8 +42,8 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 | 6 | Sensor data contract, migrations and simulator | Complete (board-verified mock workflow) |
 | 7 | Dual-depth twin, rainfall and connectivity-adaptive ET | Complete (board-verified mock twin) |
 | 8 | Irrigation scenario scheduling and safe controller | Complete (board-verified mock workflow) |
-| 9 | Flow measurement, anomaly detection and water accounting | Next |
-| 10 | Connectivity, SMS/call alerts and local feedback | Pending |
+| 9 | Flow measurement, anomaly detection and water accounting | Complete (locally verified mock workflow) |
+| 10 | Connectivity, SMS/call alerts and local feedback | Next |
 | 11 | Single-zone dashboard, reports and daily crop imaging | Pending |
 | 12 | Physical sensor/actuator integration and calibration | Pending hardware |
 | 13 | Evaluation, baselines and acceptance testing | Pending |
@@ -94,11 +94,13 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 ### Stage 9 — Flow monitoring and anomaly detection
 
-- [ ] Convert calibrated flow pulses to L/min and litres, log command state, expected flow and actual flow, reconcile planned/delivered volume and update applied irrigation.
-- [ ] Implement startup transient handling, persistent high/low/no-flow and unexpected-flow checks. Label suspected leak/blockage/pump/sensor fault with evidence, without claiming exact localization.
-- [ ] Generate simulated labelled normal and fault events for the separate anomaly service (not twin fault simulation), alert deduplication/recovery and safe mock pump stop for selected serious faults.
-- [ ] Produce water-use totals, per-run planned vs delivered volume and anomaly history.
+- [x] Convert calibrated flow pulses to L/min and litres, log command state, expected flow and actual flow, reconcile planned/delivered volume and update applied irrigation.
+- [x] Implement startup transient handling, persistent high/low/no-flow and unexpected-flow checks. Label suspected leak/blockage/pump/sensor fault with evidence, without claiming exact localization.
+- [x] Generate simulated labelled normal and fault events for the separate anomaly service, alert deduplication/recovery and safe mock pump stop for selected serious faults.
+- [x] Produce water-use totals, per-run planned vs delivered volume and anomaly history.
 - **Acceptance:** Deterministic scenarios show normal flow, detectable anomalies and safe behavior; capture labelled detection outcomes for evaluation.
+- **Local verification:** All 38 automated tests passed (27 prior plus 11 Stage 9 cases), frontend production build passed, and an autonomous API lifespan smoke test detected 5 L of pump-off flow, opened one deduplicated incident, recorded recovery and required explicit reset. Schema 6 adds calibrated window, incident, daily and per-run accounting; historic samples and controller history are preserved. High-flow surplus is excluded from the estimated applied irrigation and off-flow is counted against the budget. Physical fault thresholds and calibration remain to be validated during hardware integration.
+- **Board verification:** Deployed 27 hash-verified files on 2026-12-22. Schema 6 preserved 4,586 historic samples with zero foreign-key issues. The live flow stream, connected Bridge, hardware diagnostics and twin were verified. An isolated board-container simulation stopped the pump after measuring 16 L during severe high flow, credited 10 L to the crop and identified 6 L of suspected excess; a separate pump-off incident recorded 5 L of uncommanded flow. The resulting budget use was 21 L and potential loss was 11 L. Both incidents were recorded, recovery and explicit reset passed, and twin mass-balance residual was zero. The fault test used a temporary database and preserved the active farm configuration.
 
 ### Stage 10 — Connectivity and alert services
 
@@ -160,7 +162,7 @@ From the repository in Windows PowerShell:
 For the currently known board when multiple devices are connected:
 
 ```powershell
-.\deploy.ps1 -Serial 3423477701
+.\deploy.ps1 -Serial 2325268033
 ```
 
 The script builds the React production assets, stops Vayumitra, transfers application source and generated static files, verifies SHA-256 hashes, starts the Arduino App and reports its status. It preserves runtime data and caches. Deleted local sources require explicit board cleanup. ADB Platform-Tools is installed in `.cache/platform-tools` and the installation can be recreated following [README.md](README.md).

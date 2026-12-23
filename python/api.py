@@ -36,8 +36,14 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
             twin = build_twin(plot, samples[0] if samples else None, weather.snapshot(), now, history=samples, hourly=hourly)
             plan = build_schedule(plot, twin, policy, state, now)
             layers = twin.get("root_state", {}).get("layers", [])
+            flow_health = storage.get_flow_health()
+            plan["flow_health"] = flow_health
             plan["automatic_eligible"] = bool(settings.enabled and twin.get("initial_source") == "mock"
-                and twin.get("sample_age_seconds", 999) <= 45 and any(layer["input_quality"] == "usable" for layer in layers))
+                and twin.get("sample_age_seconds", 999) <= 45 and any(layer["input_quality"] == "usable" for layer in layers)
+                and flow_health["start_ready"] and not flow_health["kind"] and not state["fault"])
+            if flow_health["kind"]:
+                plan["confidence"] = "low"
+                plan["reason"] = f"{plan['reason']} Automatic starts are held while the flow anomaly is active."
             return storage.save_schedule(plan, state["revision"], run_id)
         finally:
             scheduler_lock.release()
@@ -175,6 +181,11 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
     def irrigation_status(response: Response):
         response.headers["Cache-Control"] = "no-store"
         return storage.get_irrigation_status()
+
+    @app.get("/api/flow")
+    def flow_status(response: Response, limit: int = Query(default=60, ge=1, le=200)):
+        response.headers["Cache-Control"] = "no-store"
+        return storage.get_flow_status(limit)
 
     @app.post("/api/irrigation/recalculate")
     def recalculate_irrigation():

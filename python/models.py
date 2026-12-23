@@ -70,7 +70,8 @@ class SimulatorConfig(BaseModel):
     profile: Literal["normal", "dry", "hot", "heavy-rain"] = "normal"
     seed: int = Field(default=42, ge=0, le=2147483647)
     enabled: bool = True
-    flow_fault: Literal["none", "low-flow", "no-flow", "high-flow", "unexpected-flow"] = "none"
+    flow_fault: Literal["none", "startup-transient", "low-flow", "no-flow", "moderate-high-flow", "high-flow", "unexpected-flow"] = "none"
+    flow_meter_fault: Literal["none", "missing", "stuck", "noisy"] = "none"
     sensor_fault: Literal["none", "missing", "noisy", "drifting"] = "none"
     fault_sensor: Literal["soil_moisture_shallow", "soil_moisture_deep", "air_temperature", "air_humidity", "air_pressure", "solar_intensity"] = "soil_moisture_shallow"
     connectivity: Literal["wifi", "mobile-data", "sms-only", "offline"] = "wifi"

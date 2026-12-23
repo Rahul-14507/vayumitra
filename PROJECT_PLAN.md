@@ -361,6 +361,10 @@ The twin simulates irrigation alternatives, **not equipment failures**. A separa
 3. Serious anomalies trigger the MCU protective stop (local checks remain active independently). Less severe anomalies notify the farmer and mark schedule reliability; no automatic restart following a protective trip.
 4. Store onset, measurements, action, resolution and notification status. OLED/buzzer locally; dashboard and optional SMS/call when reachable.
 
+Stage 9 implements the independent simulator-first flow detector and ledger. The configured pump capacity determines the nominal operating band. Active flow uses the commanded portion of each sample interval, with a 10-second startup grace, a 75–125% advisory range and two-window/20-second persistence. Severe high-flow, no-flow protection, missing meter measurements and persistent unexpected pump-off flow can lock the simulated controller. Repeated confirmations update the incident instead of generating repeat alerts; recovery requires two valid normal windows and any protective stop requires an explicit reset. New automatic starts are held during active incidents.
+
+Measured and estimated applied water are distinct. The ledger counts all metered litres against the daily allowance, reports commanded and uncommanded volumes, and estimates high-flow surplus as unverified water. Only estimated applied irrigation is assimilated into the root-zone water balance, with quality-related uncertainty and soil correction. The simulator's actual field water and injected fault labels are retained separately from the detection evidence, including meter failures. Schema 6 preserves sample-linked calibration, incident onset/confirmation/evidence/resolution, planned-versus-metered run totals, daily usage and monitored cumulative usage. Labels and detector outcomes are available for Stage 13 evaluation.
+
 ### 7.5 Rain gauge control sequence
 
 ```mermaid

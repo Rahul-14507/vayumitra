@@ -143,7 +143,7 @@ export default function IrrigationPanel() {
 
   const running = snapshot?.active_run;
   const manualAllowed = snapshot && (snapshot.policy.profile === 'low-connectivity' || snapshot.mode === 'manual');
-  const canStart = manualAllowed && !snapshot.fault && snapshot.simulator_enabled && snapshot.samples_fresh && snapshot.remaining_l > 0 && running?.mode !== 'manual';
+  const canStart = manualAllowed && !snapshot.fault && snapshot.simulator_enabled && snapshot.samples_fresh && snapshot.flow_start_ready !== false && snapshot.remaining_l > 0 && running?.mode !== 'manual';
   return <section className="detail-card" aria-labelledby="irrigation-heading">
     <div className="section-heading"><h2 id="irrigation-heading">Irrigation scheduling &amp; pump</h2><span className="status-badge warning">Simulator only</span></div>
     {error && <p className="notice" role="alert">{error}</p>}
@@ -153,7 +153,7 @@ export default function IrrigationPanel() {
         <p className="section-note">{snapshot.mode} mode · {text(snapshot.policy.profile)} · {text(snapshot.last_reason)}</p>
       </div>
       <dl className="metrics">
-        <Metric label="Today's water delivered">{number(snapshot.used_l)} L</Metric>
+        <Metric label="Today's metered water used">{number(snapshot.used_l)} L</Metric>
         <Metric label="Remaining daily allowance">{number(snapshot.remaining_l)} / {number(snapshot.daily_allowance_l)} L</Metric>
         <Metric label="Current run delivered">{running ? number(running.delivered_l) + ' L' : '—'}</Metric>
         <Metric label="Run elapsed / target">{running ? `${number(running.runtime_seconds)} s / ${running.target_l == null ? 'manual' : number(running.target_l) + ' L'}` : '—'}</Metric>

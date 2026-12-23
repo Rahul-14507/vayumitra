@@ -230,7 +230,7 @@ def assimilate(plot, samples, climate):
     water = None
     previous = previous_readings = None
     gauge = RainGauge(plot)
-    rain_total = irrigation_total = correction = actual_et_total = drainage_total = runoff_total = 0.0
+    rain_total = irrigation_total = applied_total = correction = actual_et_total = drainage_total = runoff_total = 0.0
     uncertain_flow = missing_intervals = residual_flags = 0
     last_observed = [None, None]
     last_residual = [None, None]
@@ -263,13 +263,14 @@ def assimilate(plot, samples, climate):
                     missing_intervals += 1
                 model_seconds = min(duration, nominal) if nominal else duration
                 rain = gauge.consume(sample, readings, anchor)
-                delivered, uncertain = delivered_volume(sample, readings, previous, previous_readings)
+                delivered, applied, uncertain = delivered_volume(sample, readings, previous, previous_readings)
                 uncertain_flow += int(uncertain)
-                irrigation = delivered / plot.area_m2
+                irrigation = applied / plot.area_m2
                 et = climate.hourly_et(parse_time(sample["observed_at"])) * model_seconds / 3600 * KC[plot.crop_stage]
                 water, actual_et, drainage, runoff = root.step(water, rain, irrigation, et, hours=model_seconds / 3600)
                 rain_total += rain
                 irrigation_total += delivered
+                applied_total += applied
                 actual_et_total += actual_et
                 drainage_total += drainage
                 runoff_total += runoff
@@ -315,9 +316,11 @@ def assimilate(plot, samples, climate):
             "anchor_at": anchor["observed_at"], "anchor_storage_mm": round(anchor_storage, 3),
             "initialization": initialization, "confidence": confidence,
             "measured_rain_mm": round(rain_total, 3), "metered_irrigation_l": round(irrigation_total, 3),
+            "estimated_applied_irrigation_l": round(applied_total, 3),
+            "unverified_excess_irrigation_l": round(max(0, irrigation_total - applied_total), 3),
             "estimated_actual_et_mm": round(actual_et_total, 3), "drainage_mm": round(drainage_total, 3),
             "runoff_mm": round(runoff_total, 3), "observation_correction_mm": round(correction, 3),
-            "mass_balance_residual_mm": round(sum(water) - (anchor_storage + rain_total + irrigation_total / plot.area_m2
+            "mass_balance_residual_mm": round(sum(water) - (anchor_storage + rain_total + applied_total / plot.area_m2
                                               - actual_et_total - drainage_total - runoff_total + correction), 6),
             "rain_gauge_invalid": gauge.invalid, "rain_gauge_missing": gauge.missing,
             "last_rain_measurement_at": gauge.last_measurement_at, "rain_detected": wet, "rain_gauge_overdue": gauge_overdue,

@@ -3,6 +3,7 @@ import random
 
 from models import PlotConfig, SampleEvent, SensorReading, SimulatorConfig
 from twin import KC, RootZone
+from flow_monitor import meter_observation
 
 
 SAMPLE_INTERVAL_SECONDS = 10
@@ -20,7 +21,8 @@ def flow_sample(plot, settings, step):
     completed_cycles, phase = divmod(step, PUMP_CYCLE_STEPS)
     pump_on = PUMP_START_STEP <= phase < PUMP_STOP_STEP and plot.irrigation_capacity_l_per_hour > 0
     nominal = plot.irrigation_capacity_l_per_hour / 60
-    factors = {"none": 1, "low-flow": 0.35, "no-flow": 0, "high-flow": 1.6, "unexpected-flow": 1}
+    factors = {"none": 1, "startup-transient": 1, "low-flow": 0.35, "no-flow": 0,
+               "moderate-high-flow": 1.35, "high-flow": 1.6, "unexpected-flow": 1}
     running_pulses = round(nominal * factors[settings.flow_fault] * SAMPLE_INTERVAL_SECONDS / 60 * plot.flow_pulses_per_litre)
     idle_pulses = round(nominal * 0.25 * SAMPLE_INTERVAL_SECONDS / 60 * plot.flow_pulses_per_litre) if settings.flow_fault == "unexpected-flow" else 0
     on_steps = PUMP_STOP_STEP - PUMP_START_STEP
@@ -32,8 +34,8 @@ def flow_sample(plot, settings, step):
     expected = nominal if pump_on else 0
     condition = "normal"
     if nominal > 0:
-        if pump_on and settings.flow_fault in ("low-flow", "no-flow", "high-flow"):
-            condition = settings.flow_fault
+        if pump_on and settings.flow_fault in ("low-flow", "no-flow", "high-flow", "moderate-high-flow"):
+            condition = "high-flow" if settings.flow_fault == "moderate-high-flow" else settings.flow_fault
         elif not pump_on and settings.flow_fault == "unexpected-flow":
             condition = "unexpected-flow"
     readings = [
@@ -55,32 +57,36 @@ def flow_sample(plot, settings, step):
 
 def controlled_flow_sample(plot, settings, step, control, field_state):
     """Report the controller's actual mock interval rather than a canned pump cycle."""
-    seconds, pulses = control["seconds"], control["pulses"]
-    total = field_state.get("flow_total_pulses", 0) + pulses
+    measurement = meter_observation(plot, control, SAMPLE_INTERVAL_SECONDS)
+    seconds, pulses = control["seconds"], measurement["pulses"]
+    total = field_state.get("flow_total_pulses", 0) + (pulses or 0)
     field_state["flow_total_pulses"] = total
     pump_on = seconds > 0
-    rate = pulses / plot.flow_pulses_per_litre * 60 / SAMPLE_INTERVAL_SECONDS
-    expected = plot.irrigation_capacity_l_per_hour / 60 * seconds / SAMPLE_INTERVAL_SECONDS
-    condition = "normal"
-    if pump_on and settings.flow_fault in ("low-flow", "no-flow", "high-flow"):
-        condition = settings.flow_fault
-    elif not pump_on and pulses > 0:
-        condition = "unexpected-flow"
+    rate = measurement["window_l_min"]
+    expected = measurement["expected_l"] * 60 / SAMPLE_INTERVAL_SECONDS
+    condition = control["truth_label"]
+    quality = "simulated" if measurement["meter_quality"] == "valid" else measurement["meter_quality"]
+    reason = None if quality == "simulated" else "mock_meter_unavailable"
     readings = [
         SensorReading(sensor_id="pump_on", value=int(pump_on), unit="boolean", quality="simulated"),
         SensorReading(sensor_id="pump_relay_on", value=int(pump_on), unit="boolean", quality="simulated"),
         SensorReading(sensor_id="flow_expected", value=round(expected, 6), unit="L/min", quality="simulated"),
-        SensorReading(sensor_id="flow_rate", value=round(rate, 6), unit="L/min", quality="simulated", raw_value=pulses, raw_unit="pulses"),
-        SensorReading(sensor_id="flow_interval_volume", value=round(pulses / plot.flow_pulses_per_litre, 6), unit="L", quality="simulated"),
-        SensorReading(sensor_id="flow_total_volume", value=round(total / plot.flow_pulses_per_litre, 6), unit="L", quality="simulated", raw_value=total, raw_unit="pulses"),
+        SensorReading(sensor_id="flow_rate", value=None if rate is None else round(rate, 6), unit="L/min", quality=quality,
+                      raw_value=pulses, raw_unit="pulses" if pulses is not None else None, quality_reason=reason),
+        SensorReading(sensor_id="flow_interval_volume", value=None if pulses is None else round(measurement["metered_l"], 6),
+                      unit="L", quality=quality, quality_reason=reason),
+        SensorReading(sensor_id="flow_total_volume", value=None if pulses is None else round(total / plot.flow_pulses_per_litre, 6),
+                      unit="L", quality=quality, raw_value=total if pulses is not None else None,
+                      raw_unit="pulses" if pulses is not None else None, quality_reason=reason),
     ]
     events = []
     if step == 0 or field_state.get("pump_on") != pump_on:
         events.append(event("pump", state="on" if pump_on else "off", reason="controller_interval"))
     if step == 0 or field_state.get("flow_condition") != condition:
-        events.append(event("flow_condition", label=condition, expected_l_min=round(expected, 6), measured_l_min=round(rate, 6)))
-        if condition != "normal":
-            events.append(event("alert", code="simulated_flow_fault", label=condition, delivery_status="simulated"))
+        # This is the simulator's ground truth, kept separate from detector alerts.
+        events.append(event("flow_condition", label=condition, hydraulic_truth=control["hydraulic_truth"],
+                            meter_fault=control["meter_fault"], expected_l_min=round(expected, 6),
+                            measured_l_min=None if rate is None else round(rate, 6)))
     field_state["pump_on"] = pump_on
     field_state["flow_condition"] = condition
     return readings, events
@@ -171,7 +177,7 @@ def simulate_sample(plot: PlotConfig, settings: SimulatorConfig, step: int, *, c
     flow_readings, flow_events = (flow_sample(plot, settings, step) if control is None
                                   else controlled_flow_sample(plot, settings, step, control, field_state))
     rain_readings, rain_events = rain_sample(plot, settings, step)
-    delivered = next(reading.value for reading in flow_readings if reading.sensor_id == "flow_interval_volume")
+    delivered = next(reading.value for reading in flow_readings if reading.sensor_id == "flow_interval_volume") or 0.0
     # Illustrative wetting response; the physical water balance is revised in Stage 7.
     if control is None:
         shallow += min(2, delivered / plot.area_m2 / (plot.root_depth_m * plot.shallow_layer_fraction * 10))
@@ -184,7 +190,7 @@ def simulate_sample(plot: PlotConfig, settings: SimulatorConfig, step: int, *, c
         rain = 36 * SAMPLE_INTERVAL_SECONDS / 3600 if settings.profile == "heavy-rain" and 0 < phase <= 3 * gauge_interval else 0
         daily_et0 = {"normal": 4, "dry": 5, "hot": 7, "heavy-rain": 2}[settings.profile]
         et = daily_et0 * sunlight * math.pi / 24 * KC[plot.crop_stage] * SAMPLE_INTERVAL_SECONDS / 3600
-        irrigation = delivered / plot.area_m2 if control["seconds"] > 0 else 0
+        irrigation = control["truth_applied_l"] / plot.area_m2
         water, _, _, _ = root.step(water, rain, irrigation, et, hours=SAMPLE_INTERVAL_SECONDS / 3600)
         field_state["water_mm"] = list(water)
         shallow, deep = root.vwc(water)

@@ -1,4 +1,5 @@
-import NavigationDock from './NavigationDock.jsx';
+import usePageSwipe from './usePageSwipe.js';
+import NavigationDock, { tabIndexFor } from './NavigationDock.jsx';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import OperationsPage from './App.jsx';
@@ -11,11 +12,27 @@ const pages = { '/operations': OperationsPage, '/hardware': HardwarePage };
 const currentPath = () => window.location.pathname.replace(/\/$/, '') || '/';
 
 function Dashboard() {
-  const [path, setPath] = useState(currentPath);
-  const Page = pages[path] ?? OverviewPage;
+  const [route, setRoute] = useState(() => ({ path: currentPath() }));
+  const { path, outgoing, direction, progress = 0 } = route;
+  const { track, preview, dock } = usePageSwipe(path, Boolean(outgoing), setRoute);
+  const neighbor = outgoing ?? preview;
+
+  function switchPage(next) {
+    const offset = window.scrollY;
+    const animate = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
+    setRoute(previous => {
+      if (next === previous.path) return previous;
+      if (!animate) return { path: next };
+      return {
+        path: next,
+        outgoing: { path: previous.path, offset },
+        direction: Math.sign(tabIndexFor(next) - tabIndexFor(previous.path)),
+      };
+    });
+  }
 
   useEffect(() => {
-    const restore = () => setPath(currentPath());
+    const restore = () => switchPage(currentPath());
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
   }, []);
@@ -26,15 +43,33 @@ function Dashboard() {
     const next = event.currentTarget.pathname;
     if (next !== path || window.location.hash) {
       window.history.pushState(null, '', next);
-      setPath(next);
+      switchPage(next);
     }
     window.scrollTo(0, 0);
   }
 
-  return <>
-    <NavigationDock current={path} onNavigate={navigate} />
-    <Page />
-  </>;
+  return <div style={{ '--progress': progress }}>
+    <NavigationDock ref={dock} current={path} onNavigate={navigate} />
+    <div ref={track} className="page-track" style={{
+      '--direction': direction ?? preview?.direction,
+    }}>
+      {[neighbor?.path, path].map(key => {
+        if (!key) return null;
+        const Page = pages[key] ?? OverviewPage;
+        const leaving = key !== path;
+        const motion = outgoing ? (leaving ? 'page-out' : 'page-in')
+          : preview ? (leaving ? 'page-preview' : 'page-drag') : undefined;
+        return <div key={key} inert={leaving}
+          className={motion}
+          style={leaving && outgoing ? { top: -outgoing.offset } : undefined}
+          onAnimationEnd={event => {
+            if (leaving && event.target === event.currentTarget) setRoute({ path });
+          }}>
+          <Page />
+        </div>;
+      })}
+    </div>
+  </div>;
 }
 
 createRoot(document.getElementById('root')).render(

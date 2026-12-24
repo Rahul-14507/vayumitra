@@ -14,11 +14,14 @@ export function Icon({ name }) {
 
 const tabs = [['/', 'Overview'], ['/operations', 'Operations'], ['/hardware', 'Hardware']];
 
-export default function NavigationDock({ current, onNavigate }) {
-  const index = tabs.findIndex(([href]) => href === current);
-  return <nav className="navigation-dock" aria-label="Main navigation" style={{ '--tab': index }}>
-    {tabs.map(([href, label]) =>
-      <a key={href} href={href} onClick={onNavigate} aria-label={label} title={label}
+export const tabPathAt = index => tabs[index]?.[0];
+export const tabIndexFor = path => tabs.findIndex(([href]) => href === path);
+
+export default function NavigationDock({ ref, current, onNavigate }) {
+  const index = tabIndexFor(current);
+  return <nav ref={ref} className="navigation-dock" aria-label="Main navigation" style={{ '--tab': index }}>
+    {tabs.map(([href, label], i) =>
+      <a key={href} style={{ '--icon-index': i }} href={href} onClick={onNavigate} aria-label={label} title={label}
         aria-current={current === href ? 'page' : undefined}><Icon name={label} /></a>)}
   </nav>;
 }

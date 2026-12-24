@@ -4,6 +4,7 @@ import WeatherPanel from './WeatherPanel.jsx';
 import TwinPanel from './TwinPanel.jsx';
 import IrrigationPanel from './IrrigationPanel.jsx';
 import FlowPanel from './FlowPanel.jsx';
+import CameraPanel from './CameraPanel.jsx';
 
 const bridgeLabels = {
   connected: 'Connected',
@@ -68,7 +69,7 @@ export default function OperationsPage() {
 
   useEffect(() => {
     refresh();
-    const interval = window.setInterval(refresh, 3000);
+    const interval = window.setInterval(refresh, 2000);
     return () => {
       window.clearInterval(interval);
       const active = request.current;
@@ -128,6 +129,7 @@ export default function OperationsPage() {
           </dl>
         </section>
 
+        <CameraPanel />
         <WeatherPanel />
         <TwinPanel />
         <IrrigationPanel />

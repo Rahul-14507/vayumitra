@@ -23,6 +23,41 @@ def probe_estimates(plot, devices):
     return estimates
 
 
+RAW_DRY_DEFAULT = 4095.0
+DEEP_DRY_THRESHOLD_PCT = 35.0
+
+
+def deep_moisture_pct(raw):
+    if raw is None:
+        return None
+    return round(max(0.0, min(100.0, (1.0 - raw / RAW_DRY_DEFAULT) * 100.0)), 1)
+
+
+def is_soil_dry(plot, hardware) -> bool:
+    if hardware.get("state") != "live":
+        return False
+    devices = {device["id"]: {row["label"]: row["value"] for row in device["readings"]}
+               for device in hardware.get("devices", [])}
+    probes = probe_estimates(plot, devices)
+    if plot.soil_calibration_confirmed and all(value is not None for value in probes.values()):
+        soil_pct = round(probes["shallow"] * plot.shallow_layer_fraction +
+                         probes["deep"] * (1 - plot.shallow_layer_fraction), 2)
+        threshold = plot.wilting_point_pct + (plot.field_capacity_pct - plot.wilting_point_pct) * 0.35
+        return soil_pct <= threshold
+    deep_raw = devices.get("soil_deep", {}).get("ADC")
+    if deep_raw is not None:
+        if probes["deep"] is not None:
+            threshold = plot.wilting_point_pct + (plot.field_capacity_pct - plot.wilting_point_pct) * 0.35
+            return probes["deep"] <= threshold
+        return deep_moisture_pct(deep_raw) <= DEEP_DRY_THRESHOLD_PCT
+    raw = devices.get("soil_shallow", {}).get("ADC")
+    if raw is None:
+        return False
+    if plot.shallow_raw_at_wilting > plot.shallow_raw_at_field_capacity:
+        return raw >= plot.shallow_raw_at_wilting
+    return raw <= plot.shallow_raw_at_wilting
+
+
 def field_weather(weather, now, air, measured_at):
     providers = sorted(weather["providers"], key=lambda provider: (
         provider["state"] != "fresh", provider["provider"] != "open-meteo"))
@@ -52,6 +87,8 @@ def overview_snapshot(storage, hardware, weather, now):
     air = {"temperature_c": dht.get("Temperature"), "humidity_pct": dht.get("Humidity"),
            "relative_sunlight_pct": solar_pct if solar_pct is not None and 0 <= solar_pct <= 100 else None}
     probes = probe_estimates(plot, devices)
+    deep_raw = devices.get("soil_deep", {}).get("ADC")
+    deep_pct = deep_moisture_pct(deep_raw)
     soil_pct = None
     if all(value is not None for value in probes.values()):
         soil_pct = round(probes["shallow"] * plot.shallow_layer_fraction +
@@ -89,8 +126,13 @@ def overview_snapshot(storage, hardware, weather, now):
                                                         "crop_water_need_mm", "et0_mm", "rain_mm")}
                              for row in provider["timeline"][:24]]
 
+    pump_relay_on = devices.get("pump", {}).get("Relay D7") == "ON"
+    soil_dry = is_soil_dry(plot, hardware)
+
     return {"observed_at": now.isoformat(), "hardware_state": hardware["state"], "hardware_at": measured_at,
+            "pump": {"relay_on": pump_relay_on, "soil_dry": soil_dry},
             "plot": plot, "soil": {"layers": probes, "estimate_pct": soil_pct,
+                                   "deep_raw": deep_raw, "deep_pct": deep_pct,
                                    "simulated_pct": twin.get("initial_moisture_pct") if not live_input else None,
                                    "simulated_age_seconds": twin.get("sample_age_seconds") if not live_input else None},
             "weather": field_weather(weather, now, air, measured_at), "forecast": forecast,

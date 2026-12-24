@@ -76,3 +76,53 @@
   .pump-panel h3 { margin-top: .8rem; }
 }
 @media(max-width: 370px) { .reading span { display: none; } }
+
+.pump-on-badge { background: rgba(19, 173, 129, 0.16); color: #0b6e52; font-weight: 600; }
+.water-animation {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  margin: 0.6rem 0;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.14), rgba(19, 173, 129, 0.16));
+  border: 1px solid rgba(14, 165, 233, 0.28);
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.water-wave {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.22), transparent);
+  animation: waterFlow 1.8s linear infinite;
+}
+.water-drops {
+  position: relative;
+  display: flex;
+  gap: 0.35rem;
+  z-index: 1;
+}
+.water-drop {
+  width: 8px;
+  height: 11px;
+  border-radius: 50% 50% 50% 50% / 65% 65% 35% 35%;
+  background: #0ea5e9;
+  animation: waterBounce 1s ease-in-out infinite;
+}
+.water-drop:nth-child(2) { animation-delay: 0.2s; background: #13ad81; }
+.water-drop:nth-child(3) { animation-delay: 0.4s; }
+.water-label {
+  position: relative;
+  z-index: 1;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #0369a1;
+}
+@keyframes waterFlow {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+@keyframes waterBounce {
+  0%, 100% { transform: translateY(0); opacity: 0.7; }
+  50% { transform: translateY(-4px); opacity: 1; }
+}

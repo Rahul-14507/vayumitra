@@ -1,0 +1,231 @@
+#pragma once
+
+#include <Arduino.h>
+#include <Wire.h>
+#include <string.h>
+
+namespace OledDisplay {
+
+constexpr uint8_t WIDTH = 128;
+constexpr uint8_t HEIGHT = 64;
+constexpr uint8_t PAGES = HEIGHT / 8;
+
+uint8_t buffer[WIDTH * PAGES] = {};
+uint8_t activeAddress = 0;
+
+// Compact 5x7 ASCII font (chars 32..95: space through '_')
+static const uint8_t FONT5X7[][5] = {
+    {0x00, 0x00, 0x00, 0x00, 0x00}, // ' '
+    {0x00, 0x00, 0x5F, 0x00, 0x00}, // '!'
+    {0x00, 0x07, 0x00, 0x07, 0x00}, // '"'
+    {0x14, 0x7F, 0x14, 0x7F, 0x14}, // '#'
+    {0x24, 0x2A, 0x7F, 0x2A, 0x12}, // '$'
+    {0x23, 0x13, 0x08, 0x64, 0x62}, // '%'
+    {0x36, 0x49, 0x55, 0x22, 0x50}, // '&'
+    {0x00, 0x05, 0x03, 0x00, 0x00}, // '''
+    {0x00, 0x1C, 0x22, 0x41, 0x00}, // '('
+    {0x00, 0x41, 0x22, 0x1C, 0x00}, // ')'
+    {0x14, 0x08, 0x3E, 0x08, 0x14}, // '*'
+    {0x08, 0x08, 0x3E, 0x08, 0x08}, // '+'
+    {0x00, 0x50, 0x30, 0x00, 0x00}, // ','
+    {0x08, 0x08, 0x08, 0x08, 0x08}, // '-'
+    {0x00, 0x60, 0x60, 0x00, 0x00}, // '.'
+    {0x20, 0x10, 0x08, 0x04, 0x02}, // '/'
+    {0x3E, 0x51, 0x49, 0x45, 0x3E}, // '0'
+    {0x00, 0x42, 0x7F, 0x40, 0x00}, // '1'
+    {0x42, 0x61, 0x51, 0x49, 0x46}, // '2'
+    {0x21, 0x41, 0x45, 0x4B, 0x31}, // '3'
+    {0x18, 0x14, 0x12, 0x7F, 0x10}, // '4'
+    {0x27, 0x45, 0x45, 0x45, 0x39}, // '5'
+    {0x3C, 0x4A, 0x49, 0x49, 0x30}, // '6'
+    {0x01, 0x71, 0x09, 0x05, 0x03}, // '7'
+    {0x36, 0x49, 0x49, 0x49, 0x36}, // '8'
+    {0x06, 0x49, 0x49, 0x29, 0x1E}, // '9'
+    {0x00, 0x36, 0x36, 0x00, 0x00}, // ':'
+    {0x00, 0x56, 0x36, 0x00, 0x00}, // ';'
+    {0x08, 0x14, 0x22, 0x41, 0x00}, // '<'
+    {0x14, 0x14, 0x14, 0x14, 0x14}, // '='
+    {0x00, 0x41, 0x22, 0x14, 0x08}, // '>'
+    {0x02, 0x01, 0x51, 0x09, 0x06}, // '?'
+    {0x32, 0x49, 0x79, 0x41, 0x3E}, // '@'
+    {0x7E, 0x11, 0x11, 0x11, 0x7E}, // 'A'
+    {0x7F, 0x49, 0x49, 0x49, 0x36}, // 'B'
+    {0x3E, 0x41, 0x41, 0x41, 0x22}, // 'C'
+    {0x7F, 0x41, 0x41, 0x22, 0x1C}, // 'D'
+    {0x7F, 0x49, 0x49, 0x49, 0x41}, // 'E'
+    {0x7F, 0x09, 0x09, 0x09, 0x01}, // 'F'
+    {0x3E, 0x41, 0x49, 0x49, 0x7A}, // 'G'
+    {0x7F, 0x08, 0x08, 0x08, 0x7F}, // 'H'
+    {0x00, 0x41, 0x7F, 0x41, 0x00}, // 'I'
+    {0x20, 0x40, 0x41, 0x3F, 0x01}, // 'J'
+    {0x7F, 0x08, 0x14, 0x22, 0x41}, // 'K'
+    {0x7F, 0x40, 0x40, 0x40, 0x40}, // 'L'
+    {0x7F, 0x02, 0x0C, 0x02, 0x7F}, // 'M'
+    {0x7F, 0x04, 0x08, 0x10, 0x7F}, // 'N'
+    {0x3E, 0x41, 0x41, 0x41, 0x3E}, // 'O'
+    {0x7F, 0x09, 0x09, 0x09, 0x06}, // 'P'
+    {0x3E, 0x41, 0x51, 0x21, 0x5E}, // 'Q'
+    {0x7F, 0x09, 0x19, 0x29, 0x46}, // 'R'
+    {0x46, 0x49, 0x49, 0x49, 0x31}, // 'S'
+    {0x01, 0x01, 0x7F, 0x01, 0x01}, // 'T'
+    {0x3F, 0x40, 0x40, 0x40, 0x3F}, // 'U'
+    {0x1F, 0x20, 0x40, 0x20, 0x1F}, // 'V'
+    {0x3F, 0x40, 0x38, 0x40, 0x3F}, // 'W'
+    {0x63, 0x14, 0x08, 0x14, 0x63}, // 'X'
+    {0x07, 0x08, 0x70, 0x08, 0x07}, // 'Y'
+    {0x61, 0x51, 0x49, 0x45, 0x43}, // 'Z'
+    {0x00, 0x7F, 0x41, 0x41, 0x00}, // '['
+    {0x02, 0x04, 0x08, 0x10, 0x20}, // '\'
+    {0x00, 0x41, 0x41, 0x7F, 0x00}, // ']'
+    {0x04, 0x02, 0x01, 0x02, 0x04}, // '^'
+    {0x40, 0x40, 0x40, 0x40, 0x40}, // '_'
+};
+
+void sendCommand(uint8_t address, uint8_t cmd) {
+  Wire.beginTransmission(address);
+  Wire.write(0x00);
+  Wire.write(cmd);
+  Wire.endTransmission();
+}
+
+void init(uint8_t address) {
+  if (!address || address == activeAddress) {
+    return;
+  }
+  activeAddress = address;
+  const uint8_t seq[] = {
+      0xAE,       // Display OFF
+      0xD5, 0x80, // Clock divide
+      0xA8, 0x3F, // Multiplex 64
+      0xD3, 0x00, // Display offset 0
+      0x40,       // Start line 0
+      0x8D, 0x14, // Charge pump ON (SSD1306)
+      0xAD, 0x8B, // DC-DC ON (SH1106)
+      0xA1,       // Segment remap
+      0xC8,       // COM scan dec
+      0xDA, 0x12, // COM pins
+      0x81, 0xCF, // Contrast
+      0xD9, 0xF1, // Pre-charge
+      0xDB, 0x40, // VCOMH
+      0xA4,       // Resume RAM
+      0xA6,       // Normal display
+      0xAF        // Display ON
+  };
+  for (uint8_t c : seq) {
+    sendCommand(address, c);
+  }
+}
+
+void clear() {
+  memset(buffer, 0, sizeof(buffer));
+}
+
+void setPixel(int x, int y, bool on = true) {
+  if (x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) {
+    return;
+  }
+  uint16_t idx = uint16_t(x) + uint16_t(y / 8) * WIDTH;
+  uint8_t mask = uint8_t(1U << (y & 7));
+  if (on) {
+    buffer[idx] |= mask;
+  } else {
+    buffer[idx] &= ~mask;
+  }
+}
+
+void drawHLine(int x, int y, int w, bool on = true) {
+  for (int i = 0; i < w; ++i) {
+    setPixel(x + i, y, on);
+  }
+}
+
+void fillRect(int x, int y, int w, int h, bool on = true) {
+  for (int dy = 0; dy < h; ++dy) {
+    drawHLine(x, y + dy, w, on);
+  }
+}
+
+void drawText(int x, int y, const char *text, bool on = true) {
+  for (size_t i = 0; text[i] != '\0'; ++i) {
+    char c = text[i];
+    if (c >= 'a' && c <= 'z') {
+      c = char(c - 'a' + 'A');
+    }
+    if (c < 32 || c > 95) {
+      c = ' ';
+    }
+    const uint8_t *glyph = FONT5X7[c - 32];
+    for (int col = 0; col < 5; ++col) {
+      uint8_t bits = glyph[col];
+      for (int row = 0; row < 7; ++row) {
+        if (bits & (1U << row)) {
+          setPixel(x + col, y + row, on);
+        }
+      }
+    }
+    x += 6;
+    if (x >= WIDTH) {
+      break;
+    }
+  }
+}
+
+void flush(uint8_t address) {
+  if (!address) {
+    activeAddress = 0;
+    return;
+  }
+  init(address);
+  for (uint8_t page = 0; page < PAGES; ++page) {
+    sendCommand(address, uint8_t(0xB0 + page));
+    sendCommand(address, 0x02); // Column low (0x02 works cleanly on 1.3" SH1106)
+    sendCommand(address, 0x10); // Column high
+    for (uint8_t offset = 0; offset < WIDTH; offset += 16) {
+      Wire.beginTransmission(address);
+      Wire.write(0x40);
+      Wire.write(&buffer[page * WIDTH + offset], 16);
+      Wire.endTransmission();
+    }
+  }
+}
+
+void renderDashboard(uint8_t address, bool pumpOn, int shallowAdc, int deepAdc,
+                     int solarAdc, bool rainWet, uint32_t flowTotal,
+                     int32_t tempC, int32_t humPct, bool modemOk,
+                     const char *modeLabel) {
+  if (!address) {
+    activeAddress = 0;
+    return;
+  }
+  clear();
+
+  // Header bar
+  fillRect(0, 0, WIDTH, 10, true);
+  drawText(2, 2, "VAYUMITRA", false);
+  drawText(pumpOn ? 78 : 72, 2, pumpOn ? "PUMP:ON" : "PUMP:OFF", false);
+
+  char line[24];
+  snprintf(line, sizeof(line), "SOIL A0:%4d A1:%4d", shallowAdc, deepAdc);
+  drawText(0, 13, line);
+
+  if (tempC >= 0 && humPct >= 0) {
+    snprintf(line, sizeof(line), "TEMP:%2ldC   HUM:%2ld%%", long(tempC), long(humPct));
+  } else {
+    snprintf(line, sizeof(line), "TEMP:--C   HUM:--%%");
+  }
+  drawText(0, 23, line);
+
+  snprintf(line, sizeof(line), "SOL:%4d  RAIN:%s", solarAdc, rainWet ? "WET" : "DRY");
+  drawText(0, 33, line);
+
+  snprintf(line, sizeof(line), "FLOW:%4lu SIM:%s", static_cast<unsigned long>(flowTotal % 10000), modemOk ? "OK" : "--");
+  drawText(0, 43, line);
+
+  drawHLine(0, 53, WIDTH, true);
+  snprintf(line, sizeof(line), "MODE: %s", modeLabel);
+  drawText(0, 56, line);
+
+  flush(address);
+}
+
+} // namespace OledDisplay

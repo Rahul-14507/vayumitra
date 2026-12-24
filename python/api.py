@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from runtime_status import RuntimeStatus
+from mobile_camera import get_mobile_camera
 from models import PlotConfig, PolicyUpdate, PumpCommand, SimulatorConfig, WeatherLocation
 from simulator import SAMPLE_INTERVAL_SECONDS
 from storage import Storage
@@ -23,6 +24,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAPI:
+    camera = get_mobile_camera()
     storage = storage or Storage.default()
     weather = WeatherService(storage)
     scheduler_lock = threading.Lock()
@@ -111,6 +113,36 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
     def hardware_status(response: Response):
         response.headers["Cache-Control"] = "no-store"
         return runtime.hardware.snapshot()
+
+    @app.get("/api/camera")
+    def camera_status(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return camera.snapshot()
+
+    @app.post("/api/camera/capture")
+    def camera_capture():
+        return camera.capture_snapshot()
+
+    @app.post("/api/camera/interval")
+    def camera_interval(payload: dict):
+        seconds = payload.get("interval_seconds")
+        if not isinstance(seconds, (int, float)) or seconds < 10:
+            raise HTTPException(status_code=400, detail="interval_seconds must be >= 10")
+        return {"snapshot_interval_seconds": camera.set_interval(int(seconds))}
+
+    @app.get("/api/camera/frame.jpg")
+    def camera_frame():
+        jpeg = camera.capture_jpeg()
+        if jpeg is None:
+            raise HTTPException(status_code=404, detail="Camera frame unavailable")
+        return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/camera/snapshots/{snapshot_id}.jpg")
+    def camera_snapshot_image(snapshot_id: str):
+        jpeg = camera.get_snapshot_image(snapshot_id)
+        if jpeg is None:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+        return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
 
     @app.get("/api/overview")
     def farm_overview(response: Response):

@@ -25,7 +25,7 @@ class HardwareDiagnosticsTests(unittest.TestCase):
             self.assertEqual(devices["bme280"]["status"], "detected")
             self.assertEqual(devices["dht11"]["status"], "standby")
             self.assertEqual(devices["ultrasonic"]["readings"][0]["value"], 10000)
-            self.assertEqual(devices["pump"]["status"], "disabled")
+            self.assertEqual(devices["pump"]["status"], "standby")
             with patch("hardware_diagnostics.time.monotonic", return_value=diagnostics.received_monotonic + 9):
                 stale = diagnostics.snapshot()
             self.assertEqual(stale["state"], "stale")

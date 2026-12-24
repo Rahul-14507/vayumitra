@@ -2,5 +2,6 @@ name: vayumitra
 description: "Offline-first predictive irrigation and leak-aware scheduling"
 ports:
   - 8000
+  - 8080
 bricks: []
 icon: 😀

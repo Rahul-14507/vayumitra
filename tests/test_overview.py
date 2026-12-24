@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 from hardware_diagnostics import HardwareDiagnostics
-from overview import field_weather, overview_snapshot
+from overview import field_weather, is_soil_dry, overview_snapshot
 from storage import Storage
 
 
@@ -56,3 +56,26 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(result["current"]["temperature_c"], 26)
         self.assertEqual(result["upcoming"]["temperature_c"], 28)
         self.assertTrue(result["paired"])
+
+    def test_deep_probe_a1_moisture_and_auto_dry_detection(self):
+        hardware = HardwareDiagnostics("uno-q")
+        # A0 moist (689), A1 dry 12-bit reading (3563) outside default 500..800 range.
+        hardware.record(1, 10, 20000, 1000, 689, 3563, 20, 3900, 1, 0, 0,
+                        0, 0, -1, -1, -1, 0x3C, 1, 28, 43, 0)
+        now = datetime.now(timezone.utc)
+        weather = {"location": None, "providers": []}
+        snapshot = hardware.snapshot()
+        overview = overview_snapshot(self.storage, snapshot, weather, now)
+        self.assertEqual(overview["soil"]["deep_raw"], 3563)
+        self.assertEqual(overview["soil"]["deep_pct"], 13.0)
+        self.assertTrue(overview["pump"]["soil_dry"])
+        self.assertTrue(is_soil_dry(self.storage.get_plot(), snapshot))
+
+        # Wet A1 reading should report moist and keep pump off.
+        hardware.record(1, 11, 21000, 1000, 689, 1800, 20, 3900, 1, 0, 0,
+                        0, 0, -1, -1, -1, 0x3C, 1, 28, 43, 0)
+        wet_snapshot = hardware.snapshot()
+        wet_overview = overview_snapshot(self.storage, wet_snapshot, weather, now)
+        self.assertEqual(wet_overview["soil"]["deep_pct"], 56.0)
+        self.assertFalse(wet_overview["pump"]["soil_dry"])
+        self.assertFalse(is_soil_dry(self.storage.get_plot(), wet_snapshot))

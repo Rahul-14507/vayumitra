@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Icon } from './NavigationDock.jsx';
 import CropModel from './CropModel.jsx';
+import MobileCameraCard from './MobileCameraCard.jsx';
 import usePollingSnapshot from './usePollingSnapshot.js';
 
 const providers = { 'open-meteo': 'Open-Meteo', google: 'Google Maps Weather', local: 'Local ET estimate' };
@@ -18,13 +19,16 @@ function Definition({ label, children }) {
 
 function Conditions({ data }) {
   const { soil, plot } = data ?? {};
-  const live = soil?.estimate_pct != null;
+  const calibrated = Boolean(plot?.soil_calibration_confirmed && soil?.estimate_pct != null);
+  const deepLive = !calibrated && soil?.deep_pct != null;
+  const live = calibrated || deepLive || soil?.estimate_pct != null;
   const mock = !live && soil?.simulated_age_seconds != null && soil.simulated_age_seconds <= 60;
-  const moisture = live ? soil.estimate_pct : mock ? soil.simulated_pct : null;
+  const moisture = calibrated ? soil.estimate_pct : deepLive ? soil.deep_pct : soil?.estimate_pct != null ? soil.estimate_pct : mock ? soil.simulated_pct : null;
+  const moistureSource = calibrated ? 'Root-zone estimate' : deepLive ? `Deep probe (A1) · raw ${soil.deep_raw}` : soil?.estimate_pct != null ? 'Uncalibrated probes' : mock ? 'Simulation' : 'Awaiting probes';
   const { local, current, provider } = data?.weather ?? {};
   const source = key => local?.[key] != null ? 'On-site sensor' : current?.[key] != null ? providers[provider] : 'No reading';
   const readings = [
-    ['drop', 'Soil moisture', display(moisture, '%'), live ? plot.soil_calibration_confirmed ? 'Root-zone estimate' : 'Uncalibrated probes' : mock ? 'Simulation' : 'Awaiting probes'],
+    ['drop', 'Soil moisture', display(moisture, '%'), moistureSource],
     ['temp', 'Air temperature', display(local?.temperature_c ?? current?.temperature_c, '°C'), source('temperature_c')],
     ['humidity', 'Humidity', display(local?.humidity_pct ?? current?.humidity_pct, '%'), source('humidity_pct')],
     ['sun', 'Sunlight', display(local?.relative_sunlight_pct, '%'), 'Relative intensity'],
@@ -43,7 +47,7 @@ function SoilCard({ data }) {
     <h2>Soil probes</h2>
     <dl className="dashboard-metrics">
       <Definition label="Shallow probe">{display(soil?.layers.shallow, '%')}</Definition>
-      <Definition label="Deep probe">{display(soil?.layers.deep, '%')}</Definition>
+      <Definition label="Deep probe (A1)">{display(soil?.layers.deep ?? soil?.deep_pct, '%')}{soil?.layers.deep == null && soil?.deep_raw != null ? ` · raw ${soil.deep_raw}` : ''}</Definition>
       <Definition label="Field capacity">{display(plot?.field_capacity_pct, '%')}</Definition>
       <Definition label="Wilting point">{display(plot?.wilting_point_pct, '%')}</Definition>
     </dl>
@@ -57,18 +61,32 @@ function PumpCard({ data }) {
   const next = plan?.actions.find(action => Date.parse(action.start_at) + action.duration_seconds * 1000 > observed);
   const due = next && Date.parse(next.start_at) <= observed;
   const field = data?.forecast_source === 'field';
-  return <article className="overview-panel pump-panel">
+  const relayOn = Boolean(data?.pump?.relay_on);
+  const soilDry = Boolean(data?.pump?.soil_dry);
+  return <article className={`overview-panel pump-panel${relayOn ? ' pump-running' : ''}`}>
     <div className="dashboard-card-heading"><h2>Irrigation</h2>
-      {data && <span className="mode">{field ? 'Field advisory' : 'Simulation'}</span>}
+      {data && (relayOn || field) && <span className={`mode ${relayOn ? 'pump-on-badge' : ''}`}>{relayOn ? 'Pump ON' : 'Field advisory'}</span>}
     </div>
-    <h3>{next ? due ? 'Water now' : timestamp(next.start_at)
+    <h3>{relayOn ? 'Irrigating now' : next ? due ? 'Water now' : timestamp(next.start_at)
       : plan?.strategy === 'no-action' ? <><Icon name="check" />No watering needed</> : 'Awaiting a plan'}</h3>
+    {relayOn && (
+      <div className="water-animation" aria-label="Watering animation">
+        <div className="water-wave" />
+        <div className="water-drops">
+          <span className="water-drop" />
+          <span className="water-drop" />
+          <span className="water-drop" />
+        </div>
+        <span className="water-label">Watering active · D7 relay ON</span>
+      </div>
+    )}
     {next && <p>Next watering · {display(next.target_l, ' L')}</p>}
     {data?.plan_reason && <p>{data.plan_reason}</p>}
     <dl className="dashboard-metrics">
+      <Definition label="Relay pump (D7)">{relayOn ? 'ON' : 'OFF'}</Definition>
+      <Definition label="Soil condition">{data?.hardware_state === 'live' ? (soilDry ? 'Dry' : 'Moist') : 'Waiting for sensor'}</Definition>
       <Definition label="Net need · next 24 h">{display(data?.forecast?.summary.next_24h_irrigation_need_l, ' L')}</Definition>
       <Definition label="Last simulated run">{data?.last_simulated_start ? timestamp(data.last_simulated_start) : 'No runs yet'}</Definition>
-      <Definition label="Pump and meter">Pending setup</Definition>
     </dl>
     <a className="overview-link" href="/operations#irrigation-heading">Irrigation operations <span aria-hidden="true">→</span></a>
   </article>;
@@ -175,7 +193,7 @@ function WaterChart({ data }) {
 }
 
 export default function OverviewPage() {
-  const { snapshot, error } = usePollingSnapshot('/api/overview', 15000);
+  const { snapshot, error } = usePollingSnapshot('/api/overview', 2000);
   const data = error ? null : snapshot;
   const status = { live: 'Live telemetry', stale: 'Telemetry stale', waiting: 'Waiting for the UNO Q', local: 'Local preview' };
   return <div className="app-shell">
@@ -199,6 +217,7 @@ export default function OverviewPage() {
           <PlotCard plot={data?.plot} coefficient={data?.crop_coefficient} />
           <details><summary>Crop preview</summary><CropModel crop={data?.plot.crop} stage={data?.plot.crop_stage} /></details>
         </aside>
+        <MobileCameraCard />
       </div>
     </main>
   </div>;

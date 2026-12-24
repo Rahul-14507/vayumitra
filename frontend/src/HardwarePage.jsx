@@ -38,7 +38,7 @@ function DeviceCard({ device }) {
 }
 
 export default function HardwarePage() {
-  const { snapshot, error } = usePollingSnapshot('/api/hardware', 2000);
+  const { snapshot, error } = usePollingSnapshot('/api/hardware', 1000);
   const [label, tone] = error ? ['API unreachable', 'warning'] : frameStates[snapshot?.state] || ['Connecting', 'neutral'];
   return <div className="app-shell">
     <main className="content">

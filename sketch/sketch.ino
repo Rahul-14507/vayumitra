@@ -48,6 +48,11 @@ int32_t bridgePing(int32_t sequence) {
   return sequence;
 }
 
+int32_t bridgeSetPump(int32_t state) {
+  HardwareDiagnostics::setPumpAuto(state != 0, millis());
+  return HardwareDiagnostics::pumpOn ? 1 : 0;
+}
+
 void updatePingAnimation(unsigned long now) {
   if (!pingAnimationActive) {
     return;
@@ -85,6 +90,7 @@ void setup() {
   HardwareDiagnostics::begin();
   // Run the callback in the main loop context, alongside the animation.
   Bridge.provide_safe("bridge_ping", bridgePing);
+  Bridge.provide_safe("set_pump", bridgeSetPump);
 }
 
 void loop() {

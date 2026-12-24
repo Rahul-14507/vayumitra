@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from mobile_camera import get_mobile_camera
 
 
 class RawFrame(BaseModel):
@@ -31,6 +32,7 @@ class RawFrame(BaseModel):
     modem_reply: Literal[0, 1]
     dht_temperature: int = Field(ge=-1, le=100)
     dht_humidity: int = Field(ge=-1, le=100)
+    pump_state: Literal[0, 1] = 0
 
 
 FRAME_STALE_SECONDS = 8
@@ -65,7 +67,7 @@ class HardwareDiagnostics:
 
     def record(self, *values):
         fields = tuple(RawFrame.model_fields)
-        if len(values) != len(fields):
+        if len(values) not in (len(fields) - 1, len(fields)):
             raise ValueError("Unexpected hardware frame length")
         frame = RawFrame.model_validate(dict(zip(fields, values)))
         with self.lock:
@@ -146,19 +148,40 @@ class HardwareDiagnostics:
             (metric("AT response", "OK" if frame and frame.modem_reply else None, ""),
              metric("APN", sim_apn, "")),
             "UART check at 9600 baud; registration and cellular service are tested later.")
-        for device_id, name, pins in (
-            ("pump", "Pump and pump relay", "D7"),
-            ("gauge_relay", "Gauge power relay", "D8"),
-            ("buzzer", "Buzzer", "D9"),
-        ):
-            add(device_id, name, pins, "disabled", note="Output disabled during diagnostics; no physical feedback pin is available.")
+        pump_on = bool(frame and frame.pump_state)
+        add("pump", "Pump and pump relay", "D7",
+            "signal" if pump_on else "standby" if frame else "waiting",
+            (metric("Relay D7", "ON" if pump_on else "OFF" if frame else None, ""),),
+            "Controlled automatically when soil moisture drops below the dry threshold.")
+        add("gauge_relay", "Gauge power relay", "D8", "disabled",
+            note="Output disabled during diagnostics; no physical feedback pin is available.")
+        add("buzzer", "Buzzer", "D9", "standby" if frame else "waiting",
+            note="Beeps for 0.5 s whenever the pump relay turns on or off.")
 
         cameras = webcam_devices() if self.mode == "uno-q" else []
-        camera_status = "detected" if any(camera["accessible"] for camera in cameras) else "unverified" if cameras else "no_response"
+        mobile = get_mobile_camera().snapshot() if self.mode == "uno-q" else None
+        mobile_status = str(mobile.get("status", "")).lower() if mobile else ""
+        mobile_connected = bool(mobile and ("connected" in mobile_status or "streaming" in mobile_status))
+        if any(camera["accessible"] for camera in cameras):
+            camera_status = "detected"
+            camera_readings = [metric(camera["name"], camera["node"], "accessible" if camera["accessible"] else "not exposed") for camera in cameras]
+            camera_note = "USB video nodes are enumerated; an image capture has not been attempted."
+        elif cameras:
+            camera_status = "unverified"
+            camera_readings = [metric(camera["name"], camera["node"], "not exposed") for camera in cameras]
+            camera_note = "USB video nodes are enumerated; an image capture has not been attempted."
+        elif mobile_connected:
+            camera_status = "detected"
+            camera_readings = [metric("Phone camera", f"{mobile['ip']}:{mobile['port']}", "connected")]
+            camera_note = "Arduino IoT Remote phone camera connected (temporary fallback for USB webcam)."
+        else:
+            camera_status = "no_response"
+            camera_readings = []
+            camera_note = "USB video nodes are enumerated; an image capture has not been attempted."
         devices.append({"id": "webcam", "name": "USB webcam", "pins": "Linux USB host",
                         "status": camera_status if self.mode == "uno-q" else "waiting",
-                        "readings": [metric(camera["name"], camera["node"], "accessible" if camera["accessible"] else "not exposed") for camera in cameras],
-                        "note": "USB video nodes are enumerated; an image capture has not been attempted."})
+                        "readings": camera_readings,
+                        "note": camera_note})
         return {"source": "hardware", "state": state, "received_at": received_at, "age_seconds": round(age, 1) if age is not None else None,
                 "sequence": frame.sequence if frame else None, "uptime_ms": frame.uptime_ms if frame else None,
                 "interval_ms": frame.interval_ms if frame else None, "devices": devices}

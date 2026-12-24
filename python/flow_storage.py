@@ -164,6 +164,11 @@ def totals(row=None):
     return result
 
 
+def daily_history(db, plot_id, limit):
+    return [{"day": row["day"], **totals(row)} for row in db.execute(
+        "SELECT * FROM flow_daily WHERE plot_id = ? ORDER BY day DESC LIMIT ?", (plot_id, limit))]
+
+
 def run_reconciliation(db, run):
     row = db.execute("""SELECT COUNT(*) AS windows, SUM(metered_l) AS metered_l, SUM(expected_l) AS expected_l,
         SUM(applied_l) AS applied_l, SUM(excess_l) AS excess_l,
@@ -193,8 +198,7 @@ def report(db, plot_id, now, plot, controller_state, limit=60):
     today = totals(day_row)
     sum_expression = ", ".join(f"SUM({field}) AS {field}" for field in TOTAL_FIELDS)
     lifetime = totals(db.execute(f"SELECT {sum_expression} FROM flow_daily WHERE plot_id = ?", (plot_id,)).fetchone())
-    days = [{"day": row["day"], **totals(row)} for row in db.execute(
-        "SELECT * FROM flow_daily WHERE plot_id = ? ORDER BY day DESC LIMIT 14", (plot_id,))]
+    days = daily_history(db, plot_id, 14)
     rows = db.execute("""SELECT * FROM flow_windows WHERE plot_id = ? ORDER BY sample_id DESC LIMIT ?""",
                       (plot_id, limit)).fetchall()
     windows = [{**json.loads(row["observation"]), "truth_label": row["truth_label"],

@@ -1,0 +1,101 @@
+.site-header .brand { color: inherit; text-decoration: none; }
+.site-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem; }
+.site-header nav a {
+  border-radius: 0.45rem;
+  color: #e0eae3;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.site-header nav a:hover, .site-header nav a[aria-current="page"] { background: #315749; color: #fff; }
+.site-header a:focus-visible, .overview a:focus-visible { outline: 2px solid #83b49a; outline-offset: 3px; }
+
+.overview { display: grid; gap: 2rem; }
+.overview-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
+  align-items: center;
+  gap: 2rem;
+  padding: clamp(1.35rem, 4vw, 3rem);
+  border-radius: 1.15rem;
+  background: linear-gradient(120deg, #153c31, #265141);
+  color: #f7fbf6;
+}
+.overview-hero h1 { font-size: clamp(2.25rem, 5.5vw, 3.65rem); }
+.overview-hero p { color: #dfebe1; }
+.overview-hero .overview-kicker {
+  color: #b9d8aa;
+  margin-bottom: 0.6rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+.overview-connection {
+  padding: 1rem 1.15rem;
+  border: 1px solid #6a8a78;
+  border-radius: 0.85rem;
+  background: rgb(12 40 30 / 30%);
+  font-size: 0.88rem;
+}
+.overview-connection p { margin-top: 0.65rem; }
+.overview-timestamp time { color: #fff; font-variant-numeric: tabular-nums; }
+.overview-card { border: 1px solid #dde6db; border-radius: 0.9rem; background: #fff; padding: 1.2rem; min-width: 0; }
+.overview-card h2 { letter-spacing: -0.025em; }
+.overview-card h3 { margin: 0 0 0.35rem; font-size: 0.95rem; }
+.overview-card p { font-size: 0.85rem; }
+.overview-link { display: inline-block; margin-top: 0.8rem; color: #24543c; font-size: 0.88rem; font-weight: 700; text-underline-offset: 0.2em; }
+.overview-link span { display: inline-block; margin-left: 0.2rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.dashboard-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.dashboard-card-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.55rem; }
+.dashboard-card-heading .dashboard-source { margin: 0; font-size: 0.76rem; }
+.overview-card .dashboard-number { color: #275c42; font-size: clamp(2.4rem, 5vw, 3.4rem); font-weight: 700; letter-spacing: -0.06em; line-height: 1.15; margin: 0.65rem 0 0.2rem; }
+.soil-card meter { width: 100%; height: 0.9rem; margin: 0.7rem 0 0; accent-color: #3f8257; }
+.dashboard-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.7rem 0.8rem; margin: 0.8rem 0 0; }
+.dashboard-metrics > div { padding-top: 0.55rem; border-top: 1px solid #e3eae0; }
+.dashboard-metrics dt { color: #536659; font-size: 0.76rem; }
+.dashboard-metrics dd { margin: 0.25rem 0 0; color: #213d30; font-size: 0.92rem; font-weight: 650; overflow-wrap: anywhere; }
+.dashboard-metrics dd small { display: block; margin-top: 0.2rem; color: #536659; font-weight: 400; }
+.overview-card .dashboard-note { margin-top: 0.75rem; font-size: 0.79rem; }
+.dashboard-note a { color: #24543c; font-weight: 600; }
+.pump-metrics { grid-template-columns: 1fr; gap: 0.55rem; }
+.crop-card { grid-row: span 2; background: #e9f1e3; border-color: #d8e5d3; display: flex; flex-direction: column; }
+.crop-visual { display: flex; flex: 1; flex-direction: column; justify-content: center; }
+.crop-visual canvas { display: block; width: 100%; height: auto; background: radial-gradient(ellipse at 50% 52%, #f6f9f1 0%, #e9f1e3 68%); }
+.crop-rotation { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.5rem; font-size: 0.8rem; font-weight: 650; }
+.crop-rotation input { flex: 1; min-width: 0; accent-color: #316644; }
+.crop-placeholder { margin-top: 1rem; }
+.dashboard-weather-table { white-space: normal; font-size: 0.74rem; }
+.dashboard-weather-table td, .dashboard-weather-table th { padding: 0.45rem 0.25rem; }
+.dashboard-weather-table th[scope="row"] { color: #384e42; }
+.plot-metrics dd { text-transform: capitalize; }
+.water-chart { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; margin: 1rem 0 0; }
+.water-chart > div { padding: 0.85rem; border-radius: 0.65rem; background: #f2f6ef; }
+.water-chart > div + div { background: #f6f4eb; }
+.water-bars { display: grid; grid-template-columns: repeat(var(--bars), minmax(0, 1fr)); gap: 0.35rem; margin: 0.85rem 0 0; padding: 0; list-style: none; }
+.water-bars li { display: grid; grid-template-rows: auto 6rem auto; gap: 0.25rem; text-align: center; align-items: end; color: #4e6255; font-size: 0.73rem; }
+.water-bar-value { color: #213d30; font-weight: 700; overflow-wrap: anywhere; }
+.water-bar-track { height: 100%; border-bottom: 1px solid #c8d5c7; display: flex; align-items: flex-end; justify-content: center; }
+.water-bar-track span { display: block; width: min(60%, 2.1rem); border-radius: 0.25rem 0.25rem 0 0; background: #438058; }
+.water-forecast .water-bar-track span { background: #9a7234; }
+.water-chart .water-empty { display: grid; place-content: center; min-height: 7.8rem; text-align: center; }
+.water-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+@media (max-width: 940px) {
+  .dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .crop-card { grid-row: auto; }
+  .crop-visual canvas { max-width: 19rem; margin-inline: auto; }
+}
+
+@media (max-width: 680px) {
+  .site-header { align-items: flex-start; flex-direction: column; gap: 0.65rem; }
+  .site-header nav { margin-left: -0.45rem; }
+  .site-header nav a { padding-inline: 0.45rem; }
+  .overview { gap: 1.5rem; }
+  .overview-hero, .dashboard-grid, .water-chart { grid-template-columns: 1fr; }
+  .overview-hero { gap: 1.25rem; }
+  .overview-card { padding: 1rem; }
+  .water-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -25,6 +25,7 @@ class PlotConfig(BaseModel):
     shallow_raw_at_field_capacity: float = 500
     deep_raw_at_wilting: float = 800
     deep_raw_at_field_capacity: float = 500
+    soil_calibration_confirmed: bool = False
     solar_raw_dark: float = 0
     solar_raw_bright: float = 1000
     rain_catchment_area_cm2: float = Field(default=50, gt=0)

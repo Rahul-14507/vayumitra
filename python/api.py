@@ -16,6 +16,7 @@ from storage import Storage
 from weather import WeatherService, indian_region, utc_now
 from twin import build_twin
 from irrigation import build_schedule
+from overview import overview_snapshot
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -110,6 +111,11 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
     def hardware_status(response: Response):
         response.headers["Cache-Control"] = "no-store"
         return runtime.hardware.snapshot()
+
+    @app.get("/api/overview")
+    def farm_overview(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return overview_snapshot(storage, runtime.hardware.snapshot(), weather.snapshot(), utc_now())
 
     @app.get("/api/plot")
     def plot(response: Response):
@@ -207,6 +213,7 @@ def create_app(runtime: RuntimeStatus, storage: Storage | None = None) -> FastAP
             raise HTTPException(409, str(error)) from None
 
     @app.get("/hardware", include_in_schema=False)
+    @app.get("/operations", include_in_schema=False)
     @app.get("/", include_in_schema=False)
     def frontend():
         index = STATIC_DIR / "index.html"

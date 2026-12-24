@@ -4,6 +4,7 @@ import WeatherPanel from './WeatherPanel.jsx';
 import TwinPanel from './TwinPanel.jsx';
 import IrrigationPanel from './IrrigationPanel.jsx';
 import FlowPanel from './FlowPanel.jsx';
+import SiteHeader from './SiteHeader.jsx';
 
 const bridgeLabels = {
   connected: 'Connected',
@@ -35,7 +36,7 @@ function Metric({ label, value }) {
   return <div className="metric"><dt>{label}</dt><dd>{value}</dd></div>;
 }
 
-export default function App() {
+export default function OperationsPage() {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -83,18 +84,13 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand"><span className="brand-mark" aria-hidden="true">V</span><span>Vayumitra</span></div>
-        <StatusBadge tone={online ? 'positive' : error ? 'warning' : 'neutral'}>
-          {online ? 'Backend online' : error ? 'Backend offline' : 'Connecting'}
-        </StatusBadge>
-      </header>
+      <SiteHeader current="/operations" />
 
       <main className="content">
         <div className="page-heading">
           <div>
-            <h1>Farm overview</h1>
-            <p>Check the health of your Vayumitra field system.</p>
+            <h1>Operations</h1>
+            <p>System health, forecasts, irrigation simulation and plot configuration.</p>
           </div>
           <button className="refresh-button" onClick={refresh} disabled={refreshing}>
             {refreshing ? 'Refreshing…' : 'Refresh status'}
@@ -107,7 +103,7 @@ export default function App() {
           <article className="summary-card">
             <p className="card-label">Runtime</p>
             <h2>{status?.mode === 'uno-q' ? 'Arduino UNO Q' : status ? 'Local development' : 'Connecting…'}</h2>
-            <p>{status ? 'Python API' : 'Waiting for the server'}</p>
+            <p>{online ? 'Python API online' : error ? 'Python API offline' : 'Waiting for the server'}</p>
           </article>
           <article className="summary-card">
             <p className="card-label">MPU / MCU Bridge</p>

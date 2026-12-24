@@ -4,11 +4,15 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 
 **Product scope:** VayuMitra is an offline-first farm water intelligence system. The digital twin supports single-zone, dual-depth soil monitoring, predictive irrigation, measured rainfall, leak-aware scheduling and connectivity-adaptive communication.
 
+## Hardware selection and prototype scope
+
+The Arduino UNO Q is the shared prototype platform for testing all scenarios. Select production hardware per farm based on required functionality, network availability, farmer access to a phone and processing needs. A standalone microcontroller may suffice without a phone or network. A modem can support basic phones where service exists. A microcomputer may be appropriate for a commercial dashboard, advanced prediction or imaging.
+
 ## Current milestone
 
 **Next: Stage 10 — connectivity, SMS/call alerts and local feedback.** Stage 9 flow monitoring, anomaly detection and water accounting are implemented and verified on the UNO Q in simulation. Physical control, visual crop analysis, communications and hardware validation remain pending.
 
-- Entire application runs on the UNO Q; Windows Git repository is source of truth. Develop and test software with simulation first; integrate physical hardware in Stage 12.
+- The current prototype runs on the UNO Q. The Windows Git repository is the source of truth. Develop with simulation first and integrate physical hardware in Stage 12.
 - Retain tomato/loam and Wadule, Maharashtra as illustrative defaults pending confirmation; one zone only. Keep both weather providers and existing data/cache semantics.
 - BME280 (temp/humidity/pressure), two moisture probes at shallow/deep soil depths, raindrop-triggered ultrasonic bottle rain gauge (5–10 min measurements, relay-switched), solar cell for relative sunlight intensity, webcam, SIM800L, flow sensor, pump, two relay channels, OLED, buzzer, breadboard/wires. No tank-level use of ultrasonic sensor, solar power or wind sensor.
 - Support local web dashboard on LAN or UNO Q Wi-Fi AP, STM32-controlled GSM SMS/calls/DTMF and optional GPRS, and completely offline local intelligence/OLED/buzzer. Low-connectivity profile defaults to automatic with latched manual override; commercial profile uses dashboard-selected manual or automatic mode. Safety interlocks always apply. Plan several crop images daily for stage, visual stress and periodic monitoring, initially three configurable daylight capture times.
@@ -140,6 +144,13 @@ Read this tracker and [PROJECT_PLAN.md](PROJECT_PLAN.md) at the start of a new s
 - [ ] Run end-to-end single-zone acceptance tests: live/mock sensors, rain gauge, predictive schedule, pump/flow behavior, anomaly alert, internet loss/local ET and baseline water report.
 - **Acceptance:** Reproducible acceptance tests and documented metrics validate the product requirements, with hardware and model limitations recorded.
 
+## Production configuration checks
+
+- [ ] Document the farmer’s devices, network coverage, required controls, reporting needs and available power before selecting hardware.
+- [ ] Prototype local setup, start, stop, fault indication and reset with no phone or network. Select physical controls and validate them on the rig.
+- [ ] Disable Linux scheduling to test standalone control. Repeat on the candidate microcontroller, checking resource limits, protective stops and recovery.
+- [ ] Validate optional modem, dashboard, prediction and imaging functions on configurations that include them. Record which features require a microcomputer.
+
 ## Open decisions and dependencies
 
 - Final crop and site/season, zone area, soil/root layer depths and calibration.
@@ -175,7 +186,7 @@ To inspect the board or read the recent application output:
 .\.cache\platform-tools\adb.exe shell arduino-app-cli app logs user:vayumitra --tail 20
 ```
 
-- The board is the deployment target and the local Git repository is the source of truth. Keep application file paths compatible with App Lab.
+- The UNO Q is the prototype deployment target. Keep the local Git repository as the source of truth and preserve App Lab path compatibility.
 - Before introducing a build directory, add an appropriate build step and confirm deploy.ps1 sends required artifacts. Keep `node_modules`, local virtual environments, caches, runtime SQLite data and credentials out of deployment source selection and version control.
 - Keep the React UI and API operational during mock development. Separate sensor acquisition, storage, weather provider, twin engine, irrigation scheduling, anomaly detection, communications and pump control so their implementations can evolve independently.
 - Use local verification for software changes. Record hardware observations separately from assumptions; a successful compilation is only one part of a full board test.

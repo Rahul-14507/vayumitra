@@ -1,4 +1,12 @@
-# Hardware diagnostics and first connection
+# Arduino UNO Q prototype diagnostics and first connection
+
+The UNO Q combines Linux and STM32 on one board so the team can prototype scenarios from standalone irrigation to commercial monitoring. The following pin map, Bridge protocol and test results apply to this prototype. Production microcontrollers, optional microcomputers and communications modules depend on the farmer’s requirements, phone access and network coverage.
+
+## Checks for a production configuration
+
+Confirm the selected board’s electrical limits, interfaces, pin mapping and safe relay defaults independently. A farm with no phone or network may use a microcontroller alone. Test local setup, start/stop controls, metered limits, alarms and fault reset from power-up without Linux or a browser. These are planned tests. Raw UNO Q telemetry does not establish standalone operation.
+
+## Prototype diagnostics page
 
 The diagnostics page at `/hardware` can be opened from **Hardware diagnostics** on the Farm overview. It refreshes every two seconds. The STM32 sends raw telemetry through Arduino Bridge, independent of the existing mock simulator. The first version of this telemetry protocol keeps the latest validated frame in memory and exposes it through `GET /api/hardware`. Calibration, physical water-balance ingestion, and actuator control are later work. The firmware continues its existing Bridge ping and heartbeat.
 

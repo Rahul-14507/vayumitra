@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import SiteHeader from './SiteHeader.jsx';
+import usePollingSnapshot from './usePollingSnapshot.js';
 
 const statuses = {
   detected: ['Detected', 'positive'],
@@ -6,6 +7,7 @@ const statuses = {
   initializing: ['Initializing', 'neutral'],
   unverified: ['Connection unverified', 'neutral'],
   no_response: ['No response', 'warning'],
+  standby: ['Standby', 'neutral'],
   disabled: ['Output disabled', 'neutral'],
   waiting: ['Waiting for hardware', 'neutral'],
   stale: ['Stale', 'warning'],
@@ -37,48 +39,10 @@ function DeviceCard({ device }) {
 }
 
 export default function HardwarePage() {
-  const [snapshot, setSnapshot] = useState(null);
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer;
-    let timeout;
-    async function refresh() {
-      const request = new AbortController();
-      const cancel = () => request.abort();
-      controller.signal.addEventListener('abort', cancel, { once: true });
-      timeout = window.setTimeout(cancel, 5000);
-      try {
-        const response = await fetch('/api/hardware', { cache: 'no-store', signal: request.signal });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const result = await response.json();
-        if (!controller.signal.aborted) {
-          setSnapshot(result);
-          setError(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) setError(true);
-      } finally {
-        window.clearTimeout(timeout);
-        controller.signal.removeEventListener('abort', cancel);
-        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 2000);
-      }
-    }
-    refresh();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-      window.clearTimeout(timeout);
-    };
-  }, []);
-
+  const { snapshot, error } = usePollingSnapshot('/api/hardware', 2000);
   const [label, tone] = error ? ['API unreachable', 'warning'] : frameStates[snapshot?.state] || ['Connecting', 'neutral'];
   return <div className="app-shell">
-    <header className="topbar">
-      <div className="brand"><span className="brand-mark" aria-hidden="true">V</span><span>Vayumitra</span></div>
-      <a className="back-link" href="/">Farm overview</a>
-    </header>
+    <SiteHeader current="/hardware" />
     <main className="content">
       <div className="page-heading">
         <div><h1>Hardware diagnostics</h1><p>Live, uncalibrated readings from the UNO Q hardware interfaces.</p></div>

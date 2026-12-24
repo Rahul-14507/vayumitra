@@ -30,6 +30,11 @@ const calibrationFields = [
   ['flow_pulses_per_litre', 'Flow meter pulses per litre', 'number'],
 ];
 
+const soilCalibrationFields = new Set([
+  'wilting_point_pct', 'field_capacity_pct', 'saturation_pct',
+  'shallow_raw_at_wilting', 'shallow_raw_at_field_capacity', 'deep_raw_at_wilting', 'deep_raw_at_field_capacity',
+]);
+
 const sensorLabels = {
   soil_moisture_shallow: 'Soil moisture · shallow',
   soil_moisture_deep: 'Soil moisture · deep',
@@ -90,6 +95,7 @@ function PlotEditor({ initial }) {
       const payload = Object.fromEntries([...fields, ...calibrationFields].map(([key, , type]) => [key,
         type === 'number' ? (draft[key] === '' || draft[key] == null ? null : Number(draft[key])) : draft[key],
       ]));
+      payload.soil_calibration_confirmed = draft.soil_calibration_confirmed;
       setDraft(await api('plot', payload, undefined, 'PATCH'));
       setMessage('Plot settings saved.');
     } catch (error) {
@@ -99,16 +105,21 @@ function PlotEditor({ initial }) {
     }
   }
 
+  function change(key, value) {
+    setDraft(previous => ({ ...previous, [key]: value,
+      soil_calibration_confirmed: soilCalibrationFields.has(key) ? false : previous.soil_calibration_confirmed }));
+  }
+
   function renderFields(group) {
     return <div className="form-grid">
       {group.map(([key, label, type]) => <label key={key}>{label}
         {Array.isArray(type)
-          ? <select value={draft[key]} onChange={event => setDraft({ ...draft, [key]: event.target.value })}>
+          ? <select value={draft[key]} onChange={event => change(key, event.target.value)}>
               {type.map(option => <option key={option} value={option}>{option}</option>)}
             </select>
           : <input type={type || 'text'} step={type === 'number' ? 'any' : undefined}
               required={key !== 'latitude' && key !== 'longitude'} value={draft[key] ?? ''}
-              onChange={event => setDraft({ ...draft, [key]: event.target.value })} />}
+              onChange={event => change(key, event.target.value)} />}
       </label>)}
     </div>;
   }
@@ -119,6 +130,9 @@ function PlotEditor({ initial }) {
     <details className="history" open><summary>Sensor calibration and rain gauge</summary>
       <p className="section-note">Moisture raw readings map to the configured wilting point and field capacity. Gauge geometry assumes a cylindrical bottle.</p>
       {renderFields(calibrationFields)}
+      <label className="form-actions"><input type="checkbox" checked={draft.soil_calibration_confirmed ?? false}
+        onChange={event => change('soil_calibration_confirmed', event.target.checked)} />
+        I verified both installed soil probes against the configured calibration points.</label>
     </details>
     <div className="form-actions"><button className="primary-button" disabled={saving}>{saving ? 'Saving…' : 'Save plot'}</button><span role="status">{message}</span></div>
   </form>;
@@ -248,6 +262,6 @@ export default function FieldPanel() {
     </section>
     {configError && <p role="alert" className="notice">{configError}</p>}
     <section className="detail-card"><h2>Simulator</h2>{simulator ? <SimulatorEditor initial={simulator} /> : <p>Loading simulator settings…</p>}</section>
-    <section className="detail-card"><h2>Plot configuration</h2>{plot ? <PlotEditor initial={plot} /> : <p>Loading plot settings…</p>}</section>
+    <section className="detail-card" aria-labelledby="plot-configuration"><h2 id="plot-configuration">Plot configuration</h2>{plot ? <PlotEditor initial={plot} /> : <p>Loading plot settings…</p>}</section>
   </>;
 }

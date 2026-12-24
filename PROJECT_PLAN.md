@@ -1,9 +1,9 @@
 # VayuMitra — Farm-Scale Water Intelligence
 
 **Product:** Predictive Irrigation and Leak-Aware Scheduling
-**Target:** Arduino UNO Q (4 GB), Qualcomm Linux MPU + STM32 MCU
+**Prototype platform:** Arduino UNO Q (4 GB), Qualcomm Linux MPU + STM32 MCU
 **Prototype:** One configurable irrigation zone, two soil depths, locally hosted application, validated simulation and physical tabletop rig.
-**Indicative hardware cost target:** ₹2,500–₹7,000; actual bill of materials to be confirmed.
+**Indicative prototype hardware cost:** ₹2,500–₹7,000, pending the bill of materials. Production costs depend on the selected configuration.
 
 [TASK.md](TASK.md) is the implementation tracker. [README.md](README.md) documents setup and the current working software. The plan builds on the existing verified deployment, weather integration and digital twin.
 
@@ -23,6 +23,19 @@ Build an offline-first irrigation decision system that determines **when, where 
 
 ## 2. Scope and decisions
 
+### Production hardware selection
+
+Use the UNO Q to prototype the full range of operating scenarios on one board. Choose production microcontrollers and optional microcomputers for each farm after confirming the farmer’s workflow, available devices, connectivity, local processing, memory and power requirements.
+
+- With no network or phone, evaluate a standalone microcontroller with calibrated local watering rules, a rain hold, metered limits, physical start/stop/reset controls and local fault indications. Setup and recovery must also work without a phone.
+- With a basic phone, add a compatible modem where coverage permits. SMS and calls alone need no Linux computer.
+- With local wireless access, choose hardware capable of serving the required dashboard even when internet service is unavailable.
+- For commercial reporting, predictive modelling or image analysis, size the compute and storage to the workload. An offline farm may also need a microcomputer for these features.
+
+Keep pump protection local in every configuration. Validate the chosen scheduling method on the target hardware. The detailed components, software stack and processor assignments below describe the prototype.
+
+### Single-zone prototype
+
 - One irrigation zone with shallow and deep probes in the same soil profile, not two zones.
 - Reuse tomato and Wadule, Maharashtra as existing illustrative crop/location defaults until final pilot parameters are selected.
 - Physics-based predictive model; no mandatory ML for scheduling. Daily camera-based crop-stage estimation, visual stress screening and crop monitoring; manual crop-stage entry remains available.
@@ -30,7 +43,7 @@ Build an offline-first irrigation decision system that determines **when, where 
 - Software/mock workflow first; integrate hardware after the software is functional, followed by physical validation.
 - No separate soil temperature probe, wind sensor or tank-level ultrasonic sensor in the current hardware scope. Solar cell is an intensity sensor only, not a power source.
 
-## 3. Hardware and measurement contract
+## 3. Prototype hardware and measurement contract
 
 | Component | Role |
 |---|---|
@@ -63,7 +76,7 @@ Confirm sensor/module variants, pins, logic levels, ADC input conditioning, I2C 
 
 Calibration: compare known poured volumes and independent measured depth; test splash, condensation, wet sensor persistence, container shape and gauge reset. If gauge is unavailable, label rainfall estimates/unknowns rather than inventing zero rainfall.
 
-## 4. Detailed system architecture
+## 4. Detailed UNO Q prototype architecture
 
 ### 4.1 System topology
 
@@ -236,7 +249,8 @@ Keep daily images in bounded board-local files with SQLite metadata. Dashboard a
 | Wi-Fi / connected commercial farm | Live provider forecast and reference ET where available; local measurements correct model | Full dashboard over reachable LAN, local alerts; optional SMS/calls |
 | No Wi-Fi, compatible 2G mobile data | Attempt periodic compact weather sync via SIM800L GPRS, if networking/API transport and carrier support are validated; otherwise local/cached estimates | SMS status/control, calls/keypad, local AP dashboard, OLED/buzzer |
 | 2G voice/SMS only | Valid cached forecast or local ET and observed rainfall | SMS status/control, calls/keypad, AP dashboard, OLED/buzzer |
-| No network at all | Local computation, sensor observations and valid cache only | Local AP dashboard, OLED/buzzer; queue useful alerts, no remote delivery |
+| No external network, local phone available | Local computation and valid cache | Planned secured access point and local alerts |
+| No network or phone | Standalone local control subject to hardware tests | Physical controls and local status or alarm at the pump |
 
 ### 5.1 Network selection and local access
 
@@ -308,7 +322,7 @@ Control profile is a persistent farm configuration, independent of current netwo
 | Low-connectivity farm | Automatic by default; local Linux schedules and STM32 executes | Farmer can explicitly start/stop via authenticated dashboard on board AP, SMS or call keypad when available. A manual start latches control until an explicit manual stop, rather than ending at the model-recommended duration. Safety limits still apply. |
 | Commercial farm | Farmer chooses either fully automatic or fully manual via dashboard | In manual mode, recommendations remain advisory; farmer explicitly starts and stops. No scheduler-originated start or stop. Safety limits still apply. In automatic mode, scheduler starts/stops based on approved schedule; emergency stop always available. |
 
-On no-connectivity farms, the board AP is the local manual-control interface even without internet or cellular. No extra physical switch is assumed in the current parts list. If no phone/local interface is reachable, automatic operation continues with local status; add a physical emergency-stop mechanism if needed before unattended field use.
+The planned prototype access point requires a compatible device. For a phone-free farm, provide physical controls and local feedback for operation, emergency stop and recovery. These controls require new hardware validation.
 
 Proposed transition rule: manual override suspends automatic starts until the farmer stops; after stop recompute before resuming automatic operation, respecting minimum off time and preventing immediate unintended restart. Commercial mode changes require explicit confirmation and safe reconciliation of any active run. Network loss alone never transfers control ownership. A safety trip may stop a manual run; fault recovery must not silently restart it.
 
@@ -410,6 +424,8 @@ Capture several images per day at consistent, configurable daylight times using 
 
 
 ## 9. Validation and acceptance testing
+
+Test loss of internet separately from standalone control. For the latter, disable Linux scheduling and start without a phone or network. Verify setup, sensor acquisition, manual stop, automatic limits, fault indication and reset. Repeat on the selected production microcontroller and record timing, memory use and water delivery. Compare local rules with the predictive model under identical field conditions.
 
 Replay identical initial state/weather/soil assumptions for predictive scheduler, fixed-moisture threshold and calendar-based irrigation (same crop protection constraint and water budget); distinguish measured results from simulation. Report total litres/mm, crop stress time or deficit proxy (not actual yield without data), schedule accuracy against defined reference, predicted moisture MAE/RMSE, anomaly precision/recall with labelled fault events and missing/noisy/drifting sensor robustness. Also test rain-gauge depth error, flow volume error, local-vs-reference ET, stale/missing forecasts, power/network loss, GSM availability, safe pump stop and restart, and storage recovery. Record assumptions and sample counts.
 

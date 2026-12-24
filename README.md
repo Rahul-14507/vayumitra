@@ -1,14 +1,27 @@
 # VayuMitra — Farm-Scale Water Intelligence
 
-VayuMitra is an offline-first farm water intelligence system for Arduino UNO Q, designed to optimize irrigation scheduling, monitor water consumption and detect abnormal flow. The existing digital twin supports predictions, water-deficit estimation and irrigation scenario analysis. See [TASK.md](TASK.md) for the active roadmap and [PROJECT_PLAN.md](PROJECT_PLAN.md) for the design.
+VayuMitra helps farmers manage irrigation, measure water use and detect abnormal flow. Too little water can cause wilting and reduce fruit set. Too much can deprive roots of oxygen and wash nutrients below them. The predictive model uses soil moisture at two depths, crop stage, rainfall and weather to compare watering options.
 
-## Current scope and status
+## Choosing a configuration for each farm
+
+The Arduino UNO Q combines a microcontroller and a Linux computer. We use it to prototype all scenarios on one platform. Production hardware depends on the farmer’s operating needs, phone access, network coverage and processing requirements. Select a suitable microcontroller for local sensing and pump protection. Add a microcomputer only where the workload calls for one.
+
+| Farm conditions | Possible deployment |
+| --- | --- |
+| No phone or network | Standalone microcontroller with local watering rules, physical controls and visible or audible fault alerts |
+| Basic phone and cellular coverage | Controller with a compatible modem for SMS or calls |
+| Smartphone with local access only | Local wireless interface with a dashboard hosted on suitable hardware |
+| Commercial operation | Predictive scheduling, metered delivery reports and optional imaging on hardware sized for these functions |
+
+These configurations are design options. The implementation and deployment instructions below describe the single-zone UNO Q prototype. See [TASK.md](TASK.md) for progress and [PROJECT_PLAN.md](PROJECT_PLAN.md) for the design.
+
+## Current prototype scope and status
 
 We are building a single irrigation zone with shallow and deep soil moisture readings, BME280 temperature/humidity/pressure, a raindrop-triggered ultrasonic bottle rain gauge, relative sunlight measurement from a solar cell, webcam, flow sensor, pump, two relay channels (pump and ultrasonic power), SIM800L, OLED and buzzer.
 
 - Commercial farms: local web dashboard with exclusive manual or automatic control mode, and live weather/ET forecasts where available.
 - Farms without Wi-Fi: automatic irrigation by default, manual START/STOP override, STM32-controlled SMS and call/keypad features with compatible 2G coverage, optional GPRS sync.
-- Fully offline: local sensor-based water balance and estimated ET, scheduling, UNO Q local Wi-Fi access point (planned; hardware validation pending), OLED and buzzer; no cellular delivery without coverage. Manual starts remain active until farmer STOP except safety protections.
+- Offline prototype with a local phone or computer: local water balance, estimated ET and scheduling. A secured UNO Q access point, OLED and buzzer are planned. A phone-free installation needs controls at the pump. Manual runs continue until STOP or a protective limit.
 - The planned webcam workflow captures several crop snapshots daily (initially three configurable daylight times) for crop-stage estimation, visual stress screening and periodic visual monitoring.
 - Solar cell is a measurement input, not a power source. Ultrasonic sensor is dedicated to the rain gauge, not water tank level. No anemometer is planned.
 

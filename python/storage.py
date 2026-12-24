@@ -315,6 +315,10 @@ class Storage:
             plot = PlotConfig.model_validate_json(db.execute("SELECT config FROM plots WHERE id = ?", (PLOT_ID,)).fetchone()[0])
             return flow.report(db, PLOT_ID, now, plot, state, limit)
 
+    def get_daily_flow_history(self, limit=7):
+        with self.connection() as db:
+            return flow.daily_history(db, PLOT_ID, limit)
+
     def get_flow_health(self):
         with self.connection() as db:
             state = flow.monitor_state(db, PLOT_ID)

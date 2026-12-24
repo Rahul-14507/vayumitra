@@ -12,9 +12,13 @@ export function Icon({ name }) {
   return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
 
-export default function NavigationDock({ current }) {
-  return <nav className="navigation-dock" aria-label="Main navigation">
-    {Object.entries({ '/': 'Overview', '/operations': 'Operations', '/hardware': 'Hardware' }).map(([href, label]) =>
-      <a key={href} href={href} aria-label={label} title={label} aria-current={current === href ? 'page' : undefined}><Icon name={label} /></a>)}
+const tabs = [['/', 'Overview'], ['/operations', 'Operations'], ['/hardware', 'Hardware']];
+
+export default function NavigationDock({ current, onNavigate }) {
+  const index = tabs.findIndex(([href]) => href === current);
+  return <nav className="navigation-dock" aria-label="Main navigation" style={{ '--tab': index }}>
+    {tabs.map(([href, label]) =>
+      <a key={href} href={href} onClick={onNavigate} aria-label={label} title={label}
+        aria-current={current === href ? 'page' : undefined}><Icon name={label} /></a>)}
   </nav>;
 }

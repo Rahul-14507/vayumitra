@@ -4,7 +4,6 @@ import WeatherPanel from './WeatherPanel.jsx';
 import TwinPanel from './TwinPanel.jsx';
 import IrrigationPanel from './IrrigationPanel.jsx';
 import FlowPanel from './FlowPanel.jsx';
-import NavigationDock from './NavigationDock.jsx';
 
 const bridgeLabels = {
   connected: 'Connected',
@@ -84,7 +83,6 @@ export default function OperationsPage() {
 
   return (
     <div className="app-shell">
-      <NavigationDock current="/operations" />
 
       <main className="content">
         <div className="page-heading">

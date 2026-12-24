@@ -1,4 +1,3 @@
-import NavigationDock from './NavigationDock.jsx';
 import usePollingSnapshot from './usePollingSnapshot.js';
 
 const statuses = {
@@ -42,7 +41,6 @@ export default function HardwarePage() {
   const { snapshot, error } = usePollingSnapshot('/api/hardware', 2000);
   const [label, tone] = error ? ['API unreachable', 'warning'] : frameStates[snapshot?.state] || ['Connecting', 'neutral'];
   return <div className="app-shell">
-    <NavigationDock current="/hardware" />
     <main className="content">
       <div className="page-heading">
         <div><h1>Hardware diagnostics</h1><p>Live, uncalibrated readings from the UNO Q hardware interfaces.</p></div>

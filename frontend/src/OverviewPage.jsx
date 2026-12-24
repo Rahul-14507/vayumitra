@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import NavigationDock, { Icon } from './NavigationDock.jsx';
+import { Icon } from './NavigationDock.jsx';
 import CropModel from './CropModel.jsx';
 import usePollingSnapshot from './usePollingSnapshot.js';
 
@@ -179,7 +179,6 @@ export default function OverviewPage() {
   const data = error ? null : snapshot;
   const status = { live: 'Live telemetry', stale: 'Telemetry stale', waiting: 'Waiting for the UNO Q', local: 'Local preview' };
   return <div className="app-shell">
-    <NavigationDock current="/" />
     <main className="content overview">
       <header className="overview-heading">
         <div><h1>Farm overview</h1><p>{data?.plot.name ?? 'Field conditions'}{data && ` · ${data.plot.crop} · ${data.plot.soil_type} soil`}</p></div>

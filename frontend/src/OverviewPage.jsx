@@ -1,31 +1,46 @@
-import SiteHeader from './SiteHeader.jsx';
+import { useState } from 'react';
+import NavigationDock, { Icon } from './NavigationDock.jsx';
 import CropModel from './CropModel.jsx';
 import usePollingSnapshot from './usePollingSnapshot.js';
 
 const providers = { 'open-meteo': 'Open-Meteo', google: 'Google Maps Weather', local: 'Local ET estimate' };
 const providerLinks = { 'open-meteo': 'https://open-meteo.com/', google: 'https://developers.google.com/maps/documentation/weather/overview' };
+const missing = '—';
 const number = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
 const clock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
-const display = (value, unit = '') => value == null ? '—' : `${number.format(value)}${unit}`;
-const timestamp = value => value ? `${date.format(new Date(value))}, ${clock.format(new Date(value))} IST` : '—';
+const display = (value, unit = '') => value == null ? missing : `${number.format(value)}${unit}`;
+const timestamp = value => value ? `${date.format(new Date(value))}, ${clock.format(new Date(value))} IST` : missing;
 
 function Definition({ label, children }) {
   return <div><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-function SoilCard({ data }) {
+function Conditions({ data }) {
   const { soil, plot } = data ?? {};
   const live = soil?.estimate_pct != null;
   const mock = !live && soil?.simulated_age_seconds != null && soil.simulated_age_seconds <= 60;
   const moisture = live ? soil.estimate_pct : mock ? soil.simulated_pct : null;
-  const state = live ? plot.soil_calibration_confirmed ? 'Field estimate' : 'Illustrative calibration'
-    : mock ? 'Simulation' : 'Awaiting probe readings';
-  return <article className="overview-card soil-card">
-    <div className="dashboard-card-heading"><h2>Root-zone moisture</h2><span className="status-badge neutral">{state}</span></div>
-    <p className="dashboard-number">{display(moisture, '%')}</p>
-    <p>Volumetric water content · water as a share of soil volume</p>
-    {moisture != null && <meter aria-label="Soil water content" min="0" max={plot.saturation_pct} value={moisture} />}
+  const { local, current, provider } = data?.weather ?? {};
+  const source = key => local?.[key] != null ? 'On-site sensor' : current?.[key] != null ? providers[provider] : 'No reading';
+  const readings = [
+    ['drop', 'Soil moisture', display(moisture, '%'), live ? plot.soil_calibration_confirmed ? 'Root-zone estimate' : 'Uncalibrated probes' : mock ? 'Simulation' : 'Awaiting probes'],
+    ['temp', 'Air temperature', display(local?.temperature_c ?? current?.temperature_c, '°C'), source('temperature_c')],
+    ['humidity', 'Humidity', display(local?.humidity_pct ?? current?.humidity_pct, '%'), source('humidity_pct')],
+    ['sun', 'Sunlight', display(local?.relative_sunlight_pct, '%'), 'Relative intensity'],
+  ];
+  return <section className="conditions" aria-label="Current conditions">
+    {readings.map(([icon, label, value, source]) => <article className="overview-panel reading" key={icon}>
+      <span className={icon}><Icon name={icon} /></span>
+      <h2>{label}</h2><strong>{value}</strong><p>{source}</p>
+    </article>)}
+  </section>;
+}
+
+function SoilCard({ data }) {
+  const { soil, plot } = data ?? {};
+  return <article className="overview-panel">
+    <h2>Soil probes</h2>
     <dl className="dashboard-metrics">
       <Definition label="Shallow probe">{display(soil?.layers.shallow, '%')}</Definition>
       <Definition label="Deep probe">{display(soil?.layers.deep, '%')}</Definition>
@@ -42,17 +57,19 @@ function PumpCard({ data }) {
   const next = plan?.actions.find(action => Date.parse(action.start_at) + action.duration_seconds * 1000 > observed);
   const due = next && Date.parse(next.start_at) <= observed;
   const field = data?.forecast_source === 'field';
-  return <article className="overview-card">
-    <div className="dashboard-card-heading"><h2>Pump schedule</h2><span className="status-badge neutral">Pump &amp; meter pending</span></div>
-    <dl className="dashboard-metrics pump-metrics">
-      <Definition label="Last physical start">No recorded run</Definition>
-      <Definition label="Last simulated start">{data?.last_simulated_start ? timestamp(data.last_simulated_start) : 'No recorded run'}</Definition>
-      <Definition label={field ? 'Next suggested start · advisory' : 'Next suggested start · simulation'}>
-        {next ? due ? 'Due now' : timestamp(next.start_at) : plan?.strategy === 'no-action' ? 'Wait' : 'Awaiting a plan'}
-      </Definition>
-      <Definition label="Suggested water">{display(next?.target_l ?? (plan?.strategy === 'no-action' ? 0 : null), ' L')}</Definition>
+  return <article className="overview-panel pump-panel">
+    <div className="dashboard-card-heading"><h2>Irrigation</h2>
+      {data && <span className="mode">{field ? 'Field advisory' : 'Simulation'}</span>}
+    </div>
+    <h3>{next ? due ? 'Water now' : timestamp(next.start_at)
+      : plan?.strategy === 'no-action' ? <><Icon name="check" />No watering needed</> : 'Awaiting a plan'}</h3>
+    {next && <p>Next watering · {display(next.target_l, ' L')}</p>}
+    {data?.plan_reason && <p>{data.plan_reason}</p>}
+    <dl className="dashboard-metrics">
+      <Definition label="Net need · next 24 h">{display(data?.forecast?.summary.next_24h_irrigation_need_l, ' L')}</Definition>
+      <Definition label="Last simulated run">{data?.last_simulated_start ? timestamp(data.last_simulated_start) : 'No runs yet'}</Definition>
+      <Definition label="Pump and meter">Pending setup</Definition>
     </dl>
-    {data?.plan_reason && <p className="dashboard-note">{data.plan_reason}</p>}
     <a className="overview-link" href="/operations#irrigation-heading">Irrigation operations <span aria-hidden="true">→</span></a>
   </article>;
 }
@@ -62,22 +79,14 @@ const weatherRows = [['temperature_c', 'Air temperature', ' °C'], ['humidity_pc
 function WeatherCard({ weather }) {
   const api = weather?.current;
   const next = weather?.upcoming;
-  return <article className="overview-card">
+  return <article className="overview-panel weather-panel">
     <div className="dashboard-card-heading"><h2>Field weather</h2>
       {weather?.provider && <a className="overview-link dashboard-source" href={providerLinks[weather.provider]}>{providers[weather.provider]} · {weather.state}</a>}
     </div>
-    <div className="table-scroll"><table className="dashboard-weather-table">
-      <caption className="visually-hidden">Local DHT11 observations and weather API estimates</caption>
-      <thead><tr><th scope="col">Reading</th><th scope="col">On-site DHT11</th><th scope="col">API this hour</th><th scope="col">Site value</th></tr></thead>
-      <tbody>{weatherRows.map(([key, label, unit]) => <tr key={key}>
-        <th scope="row">{label}</th><td>{display(weather?.local[key], unit)}</td><td>{display(api?.[key], unit)}</td>
-        <td><strong>{display(weather?.local[key] ?? api?.[key], unit)}</strong></td>
-      </tr>)}</tbody>
-    </table></div>
-    <p className="dashboard-note">{weather?.paired ? 'Site values use the DHT11 where available and the API for gaps.'
-      : weather?.location_set === false ? <>Set a <a href="/operations#weather-heading">forecast location</a> to connect weather data.</>
-      : weather?.provider ? 'Site values prefer the DHT11. The API supplies forecast conditions.' : 'Weather API readings are unavailable.'}</p>
     <dl className="dashboard-metrics">
+      {weatherRows.map(([key,label,unit]) => <Definition key={key} label={label + ' · DHT11 / API'}>
+        {display(weather?.local[key], unit)} / {display(api?.[key], unit)}
+      </Definition>)}
       <Definition label="Forecast rain">{display(next?.precipitation_mm, ' mm')}</Definition>
       <Definition label="Forecast wind">{display(next?.wind_kmh, ' km/h')}</Definition>
       <Definition label="API pressure">{display(api?.pressure_hpa, ' hPa')}</Definition>
@@ -85,67 +94,83 @@ function WeatherCard({ weather }) {
       <Definition label="Solar sensor · relative">{display(weather?.local.relative_sunlight_pct, '%')}</Definition>
       <Definition label="API solar radiation">{display(api?.solar_w_m2, ' W/m²')}</Definition>
     </dl>
+    {weather?.location_set === false && <a href="/operations#weather-heading">Set forecast location</a>}
     {next && <p className="dashboard-note">Next forecast hour · {timestamp(next.valid_at)}</p>}
   </article>;
 }
 
 function PlotCard({ plot, coefficient }) {
-  return <article className="overview-card plot-card">
+  return <section className="plot-profile">
     <div className="dashboard-card-heading"><h2>{plot?.name ?? 'Plot profile'}</h2><a className="overview-link dashboard-source" href="/operations#plot-configuration">Edit plot</a></div>
     <dl className="dashboard-metrics plot-metrics">
-      <Definition label="Crop">{plot?.crop ?? '—'}</Definition>
-      <Definition label="Soil">{plot?.soil_type ?? '—'}</Definition>
-      <Definition label="Growth stage">{plot?.crop_stage.replaceAll('-', ' ') ?? '—'}</Definition>
+      <Definition label="Crop">{plot?.crop ?? missing}</Definition>
+      <Definition label="Soil">{plot?.soil_type ?? missing}</Definition>
+      <Definition label="Growth stage">{plot ? plot.crop_stage[0].toUpperCase() + plot.crop_stage.slice(1).replaceAll('-', ' ') : missing}</Definition>
       <Definition label="Plot area">{display(plot?.area_m2, ' m²')}</Definition>
       <Definition label="Root depth">{display(plot?.root_depth_m, ' m')}</Definition>
       <Definition label="Crop coefficient">{display(coefficient)}</Definition>
       <Definition label="Daily water allowance">{display(plot?.water_available_l, ' L')}</Definition>
       <Definition label="Planned pump capacity">{display(plot?.irrigation_capacity_l_per_hour, ' L/h')}</Definition>
     </dl>
-  </article>;
+  </section>;
 }
 
 function WaterChart({ data }) {
   const hours = data?.forecast?.hours ?? [];
   const summary = data?.forecast?.summary;
-  const forecast = [];
-  for (let index = 0; index < hours.length; index += 6) {
-    const group = hours.slice(index, index + 6);
-    forecast.push({ label: clock.format(new Date(group[0].start_at)),
-      detail: `${timestamp(group[0].start_at)} to ${timestamp(group.at(-1).valid_at)}`,
-      litres: group.reduce((total, hour) => total + hour.net_irrigation_need_l, 0) });
-  }
-  const history = (data?.water_history ?? []).slice(0, 4).reverse().map(day => ({
-    label: date.format(new Date(`${day.day}T12:00:00+05:30`)), detail: day.day, litres: day.metered_l,
+  const range = summary?.next_24h_irrigation_range_l;
+  const [view, setView] = useState('Demand');
+  const [hover, setHover] = useState(null);
+  const history = view === 'Usage';
+  const demand = view === 'Demand';
+  const unit = demand ? ' mm' : ' L';
+  const points = history ? (data?.water_history ?? []).slice(0, 7).reverse().map(day => ({
+    label: date.format(new Date(day.day + 'T12:00:00+05:30')), value: day.metered_l,
+  })) : hours.map(hour => ({
+    label: clock.format(new Date(hour.start_at)),
+    value: demand ? hour.crop_water_need_mm : hour.net_irrigation_need_l,
   }));
-  const peak = Math.max(1, ...history.map(bar => bar.litres), ...forecast.map(bar => bar.litres));
-  const chart = (bars, tone) => <ul className={`water-bars ${tone}`} style={{ '--bars': bars.length }}>
-    {bars.map(bar => <li key={bar.detail} title={`${bar.detail} · ${display(bar.litres, ' L')}`}>
-      <span className="water-bar-value">{display(bar.litres, ' L')}</span><div className="water-bar-track" aria-hidden="true">
-        <span style={{ height: `${bar.litres / peak * 100}%` }} />
-      </div><span>{bar.label}</span>
-    </li>)}
-  </ul>;
-  const forecastLabel = data?.forecast_source === 'field' ? 'Field estimate' : 'Simulation';
-  return <section className="overview-card water-card" aria-labelledby="water-title">
-    <div className="dashboard-card-heading"><h2 id="water-title">Water use &amp; forecast</h2>
-      <span className="status-badge neutral">Litres · IST</span></div>
-    <div className="water-chart">
-      <div><h3>Water used · simulator</h3><p>Daily totals from the simulated meter.</p>
-        {history.length ? chart(history, 'water-history') : <p className="water-empty">No simulated meter history yet.</p>}
-      </div>
-      <div><h3>Net irrigation needed · {forecastLabel}</h3><p>{data?.forecast ? `Groups of up to six hours · ${providers[data.forecast.provider]} · ${data.forecast.confidence} confidence` : 'Awaiting a water-demand estimate.'}</p>
-        {forecast.length ? chart(forecast, 'water-forecast') : <p className="water-empty">No forecast available.</p>}
-      </div>
+  const max = Math.max(...points.map(point => point.value), demand ? .01 : 1);
+  const step = 10 ** Math.floor(Math.log10(max)) / 10;
+  const top = Math.ceil(max / (4 * step)) * 4 * step;
+  const x = i => history ? (i + .5) / points.length * 100 : i * 100 / Math.max(1, points.length - 1);
+  const y = value => 100 - value / top * 100;
+  const line = points.map(({ value }, i) => x(i) + ',' + y(value)).join(' ');
+  const active = points[hover];
+  const precision = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 4 });
+  return <section className="overview-panel water-panel" aria-labelledby="water-title">
+    <div className="dashboard-card-heading"><h2 id="water-title">{history ? 'Water used' : demand ? 'Crop water demand' : 'Net irrigation need'}</h2>
+      <div className="chart-tabs">{['Demand', 'Net need', 'Usage'].map(tab =>
+        <button key={tab} aria-pressed={view === tab} onClick={() => { setView(tab); setHover(null); }}>{tab}</button>)}</div>
     </div>
-    {data?.forecast && <dl className="dashboard-metrics water-metrics">
-      <Definition label={`Net need · ${hours.length} h`}>{display(summary.next_24h_irrigation_need_l, ' L')}
-        <small>{summary.next_24h_irrigation_range_l.map(value => display(value)).join('–')} L sensitivity range</small></Definition>
-      <Definition label="Crop demand">{display(hours.reduce((sum, row) => sum + row.crop_water_need_mm, 0), ' mm')}</Definition>
-      <Definition label="Forecast rain">{data.forecast.provider === 'local' ? 'Unknown' : display(hours.reduce((sum, row) => sum + row.rain_mm, 0), ' mm')}</Definition>
-      <Definition label="Reference ET">{display(hours.reduce((sum, row) => sum + row.et0_mm, 0), ' mm')}</Definition>
-    </dl>}
-    {data?.forecast_note && <p className="dashboard-note">{data.forecast_note}</p>}
+    <p>{history ? 'Daily simulated meter totals' : (data?.forecast_source === 'field' ? 'Field forecast' : 'Simulation') + ' · Next ' + hours.length + ' hours'} · {unit.trim()} · IST</p>
+    {points.length ? <div className={history ? "plot history-plot" : "plot demand-plot"} onPointerLeave={() => setHover(null)}>
+      {[0, 1, 2, 3, 4].map(i => <div key={i} className="grid-line" style={{bottom: i * 25 + '%'}}><span>{precision.format(i * top / 4)}</span></div>)}
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <defs><linearGradient id="fill" x2="0" y2="1">
+          <stop stopColor="#13ad81" stopOpacity=".32"/><stop offset="1" stopColor="#13ad81" stopOpacity=".03"/>
+        </linearGradient></defs>
+        {history ? points.map(({ value }, i) => <rect key={i} x={x(i) - 20 / points.length} y={y(value)} width={40 / points.length} height={100 - y(value)} fill="currentColor"/>) :
+          <><polygon points={'0,100 ' + line + ' 100,100'} fill="url(#fill)"/>
+            <polyline points={line} fill="none" stroke="currentColor" strokeWidth="3" vectorEffect="non-scaling-stroke"/></>}
+      </svg>
+      {points.map(({ label, value }, i) => <button key={i} className="point"
+        aria-label={label + ' · ' + precision.format(value) + unit}
+        style={{left: x(i) + '%', width: 100 / points.length + '%'}}
+        onPointerEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)}>
+        {(history || i % 4 === 0) && <span aria-hidden="true">{label}</span>}
+      </button>)}
+      {active && <output style={{left: Math.min(85, Math.max(15, x(hover))) + '%'}}>{active.label} · {precision.format(active.value)}{unit}</output>}
+    </div> : <p className="empty">No {history ? 'meter history' : 'forecast'} available.</p>}
+    {!history && data?.forecast && <p className="chart-summary">
+      <span>Demand <b>{display(hours.reduce((sum, row) => sum + row.crop_water_need_mm, 0), ' mm')}</b></span>
+      <span>Rain <b>{data.forecast.provider === 'local' ? 'Unknown' : display(hours.reduce((sum, row) => sum + row.rain_mm, 0), ' mm')}</b></span>
+      <span>Reference ET <b>{display(hours.reduce((sum, row) => sum + row.et0_mm, 0), ' mm')}</b></span>
+    </p>}
+    {history && <p className="chart-summary">Total for days shown <b>{display(points.reduce((sum, row) => sum + row.value, 0), ' L')}</b></p>}
+    {!history && data?.forecast_note && <p>{data.forecast_note}</p>}
+    {view === 'Net need' && data?.forecast && <p>{providers[data.forecast.provider]} · {data.forecast.confidence} confidence
+      {range && range[0] !== range[1] && ' · ' + range.map(value => display(value)).join('–') + ' L sensitivity range'}</p>}
   </section>;
 }
 
@@ -154,9 +179,9 @@ export default function OverviewPage() {
   const data = error ? null : snapshot;
   const status = { live: 'Live telemetry', stale: 'Telemetry stale', waiting: 'Waiting for the UNO Q', local: 'Local preview' };
   return <div className="app-shell">
-    <SiteHeader current="/" />
+    <NavigationDock current="/" />
     <main className="content overview">
-      <header className="overview-hero">
+      <header className="overview-heading">
         <div><h1>Farm overview</h1><p>{data?.plot.name ?? 'Field conditions'}{data && ` · ${data.plot.crop} · ${data.plot.soil_type} soil`}</p></div>
         <div className="overview-connection" role="status">
           <span className={`status-badge ${data?.hardware_state === 'live' ? 'positive' : error ? 'warning' : 'neutral'}`}>
@@ -166,14 +191,16 @@ export default function OverviewPage() {
         </div>
       </header>
       {error && <p className="notice" role="alert">Could not refresh the dashboard. Reconnecting automatically.</p>}
-      <div className="dashboard-grid">
+      <Conditions data={data} />
+      <div className="overview-layout"><WaterChart data={data} /><PumpCard data={data} /></div>
+      <div className="secondary">
         <SoilCard data={data} />
-        <PumpCard data={data} />
-        <article className="overview-card crop-card"><h2>Crop preview</h2><CropModel crop={data?.plot.crop} stage={data?.plot.crop_stage} /></article>
         <WeatherCard weather={data?.weather} />
-        <PlotCard plot={data?.plot} coefficient={data?.crop_coefficient} />
+        <aside className="overview-panel" aria-label="Crop and plot profile">
+          <PlotCard plot={data?.plot} coefficient={data?.crop_coefficient} />
+          <details><summary>Crop preview</summary><CropModel crop={data?.plot.crop} stage={data?.plot.crop_stage} /></details>
+        </aside>
       </div>
-      <WaterChart data={data} />
     </main>
   </div>;
 }
